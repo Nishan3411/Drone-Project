@@ -209,7 +209,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
           status: "RESOLVED",
         },
       ];
-      pushAlert(pool[Math.floor(Math.random() * pool.length)]);
+      pushAlert(pool[Math.floor(Math.random() * pool.length)]!);
     }, 22000);
     return () => clearInterval(t);
   }, [demoMode, pushAlert]);
