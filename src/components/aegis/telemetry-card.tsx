@@ -14,12 +14,12 @@ export function TelemetryCard({
 }: {
   label: string;
   value: string | number;
-  unit?: string;
-  sub?: ReactNode;
-  icon?: ReactNode;
-  tone?: "default" | "primary" | "success" | "warning" | "critical";
-  trend?: number;
-  spark?: number[];
+  unit?: string | undefined;
+  sub?: ReactNode | undefined;
+  icon?: ReactNode | undefined;
+  tone?: "default" | "primary" | "success" | "warning" | "critical" | undefined;
+  trend?: number | undefined;
+  spark?: number[] | undefined;
 }) {
   const accent =
     tone === "primary"

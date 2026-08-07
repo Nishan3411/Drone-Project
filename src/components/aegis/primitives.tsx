@@ -19,11 +19,11 @@ export function StatusBadge({
   pulse,
   className,
 }: {
-  tone?: Tone;
+  tone?: Tone | undefined;
   children: ReactNode;
-  icon?: ReactNode;
-  pulse?: boolean;
-  className?: string;
+  icon?: ReactNode | undefined;
+  pulse?: boolean | undefined;
+  className?: string | undefined;
 }) {
   return (
     <span
@@ -53,12 +53,12 @@ export function Panel({
   bodyClassName,
   eyebrow,
 }: {
-  title?: ReactNode;
-  eyebrow?: ReactNode;
-  action?: ReactNode;
+  title?: ReactNode | undefined;
+  eyebrow?: ReactNode | undefined;
+  action?: ReactNode | undefined;
   children: ReactNode;
-  className?: string;
-  bodyClassName?: string;
+  className?: string | undefined;
+  bodyClassName?: string | undefined;
 }) {
   return (
     <section className={cn("panel flex min-h-0 flex-col overflow-hidden", className)}>
@@ -85,7 +85,7 @@ export function DataRow({
 }: {
   label: string;
   value: ReactNode;
-  tone?: "default" | "primary" | "success" | "warning" | "critical";
+  tone?: "default" | "primary" | "success" | "warning" | "critical" | undefined;
 }) {
   const toneText =
     tone === "primary"
