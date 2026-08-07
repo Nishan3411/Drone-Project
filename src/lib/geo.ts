@@ -1,0 +1,35 @@
+export const MAP_BOUNDS = {
+  minLat: 23.008,
+  maxLat: 23.032,
+  minLng: 72.5535,
+  maxLng: 72.581,
+};
+
+/** Project lat/lng into a 0..100 viewBox space (y inverted). */
+export function project(lat: number, lng: number) {
+  const x = ((lng - MAP_BOUNDS.minLng) / (MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng)) * 100;
+  const y = (1 - (lat - MAP_BOUNDS.minLat) / (MAP_BOUNDS.maxLat - MAP_BOUNDS.minLat)) * 100;
+  return { x, y };
+}
+
+export function pathFrom(points: { lat: number; lng: number }[]) {
+  return points
+    .map((p, i) => {
+      const { x, y } = project(p.lat, p.lng);
+      return `${i === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`;
+    })
+    .join(" ");
+}
+
+export function polygonFrom(points: [number, number][]) {
+  return points
+    .map(([lat, lng]) => {
+      const { x, y } = project(lat, lng);
+      return `${x.toFixed(2)},${y.toFixed(2)}`;
+    })
+    .join(" ");
+}
+
+export function fmtCoord(lat: number, lng: number) {
+  return `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E`;
+}
