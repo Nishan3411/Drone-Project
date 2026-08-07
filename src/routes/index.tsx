@@ -1,24 +1,124 @@
 import { createFileRoute } from "@tanstack/react-router";
+import {
+  BatteryMedium,
+  Gauge,
+  Mountain,
+  Package,
+  Satellite,
+  SignalHigh,
+} from "lucide-react";
+import { TelemetryCard } from "@/components/aegis/telemetry-card";
+import { LiveDroneFeed } from "@/components/aegis/live-drone-feed";
+import { TargetIntelligence } from "@/components/aegis/target-intelligence";
+import { MissionMap } from "@/components/aegis/mission-map";
+import { AlertTimeline } from "@/components/aegis/alert-timeline";
+import { MissionControls, ConnectionStatus } from "@/components/aegis/mission-controls";
+import { BatteryPrediction } from "@/components/aegis/battery-prediction";
+import { TelemetryPanel } from "@/components/aegis/telemetry-panel";
+import { batteryIntelligence, useMission } from "@/lib/mission-store";
+import { MISSION_ID, OPERATION_AREA } from "@/lib/mock-data";
 
-// No head() here: the home route inherits title/description/og/twitter from
-// __root.tsx, and ships no og:image so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
-  component: Index,
+  head: () => ({
+    meta: [
+      { title: "Mission Dashboard — AegisDrone AI" },
+      {
+        name: "description",
+        content:
+          "Live drone telemetry, AI target intelligence, tactical map and human-in-the-loop payload authorization in one mission dashboard.",
+      },
+      { property: "og:title", content: "Mission Dashboard — AegisDrone AI" },
+      {
+        property: "og:description",
+        content: "Real-time autonomous drone mission intelligence and command console.",
+      },
+    ],
+  }),
+  component: Dashboard,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
+function Dashboard() {
+  const { telemetry, payloads } = useMission();
+  const bi = batteryIntelligence(telemetry.battery, telemetry.distanceHome);
+  const payload = payloads[0];
+
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="font-display text-[28px] font-bold leading-tight">Mission Dashboard</h1>
+          <p className="text-[12px] text-muted-foreground">
+            {MISSION_ID} · {OPERATION_AREA} · Autonomous medical delivery sortie
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <TelemetryCard
+          label="Battery"
+          value={telemetry.battery.toFixed(0)}
+          unit="%"
+          tone={bi.safe ? "success" : "warning"}
+          icon={<BatteryMedium className="size-4" />}
+          sub={`Est. ${Math.floor(bi.totalMin)} min remaining`}
+        />
+        <TelemetryCard
+          label="Altitude"
+          value={telemetry.altitude.toFixed(1)}
+          unit="m"
+          tone="primary"
+          icon={<Mountain className="size-4" />}
+          sub="AGL · corridor ceiling 120 m"
+        />
+        <TelemetryCard
+          label="Speed"
+          value={telemetry.speed.toFixed(1)}
+          unit="m/s"
+          icon={<Gauge className="size-4" />}
+          sub={`Vertical ${telemetry.verticalSpeed.toFixed(1)} m/s`}
+        />
+        <TelemetryCard
+          label="Signal"
+          value={telemetry.signal.toFixed(0)}
+          unit="%"
+          tone={telemetry.signal > 75 ? "success" : "warning"}
+          icon={<SignalHigh className="size-4" />}
+          sub="Encrypted C2 link"
+        />
+        <TelemetryCard
+          label="GPS"
+          value="LOCKED"
+          tone="success"
+          icon={<Satellite className="size-4" />}
+          sub={`${telemetry.satellites} satellites · RTK fix`}
+        />
+        <TelemetryCard
+          label="Payload"
+          value={payload?.status === "RELEASED" ? "DELIVERED" : "ARMED"}
+          tone={payload?.status === "RELEASED" ? "success" : "warning"}
+          icon={<Package className="size-4" />}
+          sub={payload?.name ?? "No payload"}
+        />
+      </div>
+
+      <div className="grid gap-3 xl:grid-cols-[1.7fr_1fr]">
+        <LiveDroneFeed className="h-[460px]" />
+        <TargetIntelligence className="h-[460px]" />
+      </div>
+
+      <div className="grid gap-3 xl:grid-cols-[1.7fr_1fr]">
+        <MissionMap className="h-[420px]" />
+        <div className="grid gap-3">
+          <MissionControls />
+          <BatteryPrediction />
+        </div>
+      </div>
+
+      <div className="grid gap-3 xl:grid-cols-3">
+        <AlertTimeline className="h-[340px]" />
+        <TelemetryPanel className="h-[340px]" />
+        <ConnectionStatus className="h-[340px]" />
+      </div>
     </div>
   );
 }
