@@ -74,8 +74,9 @@ function AnalyticsPage() {
       </div>
 
       <div className="grid gap-3 xl:grid-cols-2">
-        <Panel title="MISSION SUCCESS RATE" eyebrow="Monthly" className="h-[340px]" bodyClassName="p-4">
-          <ResponsiveContainer width="100%" height="100%">
+        <Panel title="MISSION SUCCESS RATE" eyebrow="Monthly" bodyClassName="p-4">
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
             <BarChart data={ANALYTICS.successRate}>
               <CartesianGrid stroke="var(--border)" vertical={false} />
               <XAxis dataKey="month" tick={axis} stroke="var(--border)" />
@@ -85,10 +86,12 @@ function AnalyticsPage() {
               <Bar dataKey="aborted" fill="var(--destructive)" radius={[2, 2, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
+          </div>
         </Panel>
 
-        <Panel title="AI CONFIDENCE TREND" eyebrow="Weekly" className="h-[340px]" bodyClassName="p-4">
-          <ResponsiveContainer width="100%" height="100%">
+        <Panel title="AI CONFIDENCE TREND" eyebrow="Weekly" bodyClassName="p-4">
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
             <LineChart data={ANALYTICS.confidenceTrend}>
               <CartesianGrid stroke="var(--border)" vertical={false} />
               <XAxis dataKey="week" tick={axis} stroke="var(--border)" />
@@ -103,10 +106,12 @@ function AnalyticsPage() {
               />
             </LineChart>
           </ResponsiveContainer>
+          </div>
         </Panel>
 
-        <Panel title="DETECTION CATEGORIES" eyebrow="805 objects" className="h-[340px]" bodyClassName="p-4">
-          <ResponsiveContainer width="100%" height="100%">
+        <Panel title="DETECTION CATEGORIES" eyebrow="805 objects" bodyClassName="p-4">
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
                 data={ANALYTICS.categories}
@@ -124,10 +129,12 @@ function AnalyticsPage() {
               <Tooltip contentStyle={tooltipStyle} />
             </PieChart>
           </ResponsiveContainer>
+          </div>
         </Panel>
 
-        <Panel title="BATTERY CONSUMPTION" eyebrow="Typical sortie" className="h-[340px]" bodyClassName="p-4">
-          <ResponsiveContainer width="100%" height="100%">
+        <Panel title="BATTERY CONSUMPTION" eyebrow="Typical sortie" bodyClassName="p-4">
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={ANALYTICS.battery}>
               <defs>
                 <linearGradient id="batfill" x1="0" y1="0" x2="0" y2="1">
@@ -148,10 +155,12 @@ function AnalyticsPage() {
               />
             </AreaChart>
           </ResponsiveContainer>
+          </div>
         </Panel>
 
-        <Panel title="RESPONSE TIME" eyebrow="Seconds to decision" className="h-[340px]" bodyClassName="p-4">
-          <ResponsiveContainer width="100%" height="100%">
+        <Panel title="RESPONSE TIME" eyebrow="Seconds to decision" bodyClassName="p-4">
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
             <LineChart data={ANALYTICS.responseTime}>
               <CartesianGrid stroke="var(--border)" vertical={false} />
               <XAxis dataKey="day" tick={axis} stroke="var(--border)" />
@@ -166,10 +175,12 @@ function AnalyticsPage() {
               />
             </LineChart>
           </ResponsiveContainer>
+          </div>
         </Panel>
 
-        <Panel title="MISSION ACTIVITY" eyebrow="Sorties per day" className="h-[340px]" bodyClassName="p-4">
-          <ResponsiveContainer width="100%" height="100%">
+        <Panel title="MISSION ACTIVITY" eyebrow="Sorties per day" bodyClassName="p-4">
+          <div style={{ height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
             <BarChart data={ANALYTICS.activity}>
               <CartesianGrid stroke="var(--border)" vertical={false} />
               <XAxis dataKey="day" tick={axis} stroke="var(--border)" />
@@ -178,6 +189,7 @@ function AnalyticsPage() {
               <Bar dataKey="missions" fill="var(--chart-2)" radius={[2, 2, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
+          </div>
         </Panel>
       </div>
     </div>
