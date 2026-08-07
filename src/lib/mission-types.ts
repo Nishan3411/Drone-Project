@@ -1,0 +1,84 @@
+export type Severity = "INFO" | "WARNING" | "HIGH" | "CRITICAL";
+export type MissionState = "IDLE" | "ACTIVE" | "PAUSED" | "RTH" | "MANUAL" | "ABORTED";
+export type TrackStatus = "TRACKING" | "MONITORING" | "LOST";
+export type ObjectClass = "Human" | "Vehicle" | "Fire" | "Unknown";
+
+export interface Telemetry {
+  battery: number;
+  altitude: number;
+  speed: number;
+  verticalSpeed: number;
+  signal: number;
+  satellites: number;
+  distanceHome: number;
+  flightTimeSec: number;
+  cpuTemp: number;
+  windSpeed: number;
+  heading: number;
+  lat: number;
+  lng: number;
+}
+
+export interface Detection {
+  id: string;
+  label: ObjectClass;
+  confidence: number;
+  status: TrackStatus;
+  priority: "HIGH" | "MEDIUM" | "LOW";
+  firstSeen: string;
+  lastSeen: string;
+  trackedSec: number;
+  lat: number;
+  lng: number;
+  /** normalized bbox in the camera frame: x, y, w, h (0..1) */
+  box: { x: number; y: number; w: number; h: number };
+  history: { t: string; confidence: number }[];
+}
+
+export interface AlertItem {
+  id: string;
+  time: string;
+  severity: Severity;
+  title: string;
+  message: string;
+  category: "Detection" | "System" | "Payload" | "Navigation";
+  mission: string;
+  coords: string;
+  status: "ACTIVE" | "ACKNOWLEDGED" | "RESOLVED";
+}
+
+export interface Waypoint {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  altitude: number;
+  status: "COMPLETE" | "CURRENT" | "PENDING";
+  kind: "HOME" | "WAYPOINT" | "TARGET" | "DROP" | "RETURN";
+}
+
+export interface Payload {
+  id: string;
+  name: string;
+  type: string;
+  weightKg: number;
+  status: "READY" | "ARMED" | "RELEASED" | "SAFE";
+  mechanism: "LOCKED" | "UNLOCKED";
+  target: string;
+  lat: number;
+  lng: number;
+}
+
+export interface MissionRecord {
+  id: string;
+  date: string;
+  type: string;
+  duration: string;
+  distanceKm: number;
+  detections: number;
+  alerts: number;
+  payloads: number;
+  status: "Completed" | "Aborted" | "Partial";
+  timeline: { t: string; label: string; detail: string }[];
+  path: [number, number][];
+}
