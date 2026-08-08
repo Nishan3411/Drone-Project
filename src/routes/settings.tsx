@@ -3,7 +3,6 @@ import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { useMission } from "@/lib/mission-store";
-import { DRONE_ID, OPERATOR } from "@/lib/mock-data";
 import { useState } from "react";
 
 export const Route = createFileRoute("/settings")({
@@ -46,7 +45,8 @@ function Row({
 }
 
 function SettingsPage() {
-  const { demoMode, setDemoMode, cloudConnected, setCloudConnected } = useMission();
+  const { demoMode, setDemoMode, cloudConnected, setCloudConnected, drone, operator } =
+    useMission();
   const [threshold, setThreshold] = useState([88]);
   const [maxAlt, setMaxAlt] = useState([120]);
   const [autoRth, setAutoRth] = useState(true);
@@ -58,7 +58,7 @@ function SettingsPage() {
       <div>
         <h1 className="font-display text-[28px] font-bold leading-tight">System Settings</h1>
         <p className="text-[12px] text-muted-foreground">
-          Autonomy policy, AI thresholds and failsafe configuration for {DRONE_ID}.
+          Autonomy policy, AI thresholds and failsafe configuration for {drone.id}.
         </p>
       </div>
 
@@ -99,10 +99,16 @@ function SettingsPage() {
               className="w-[160px]"
             />
           </Row>
-          <Row label="Auto return-to-home" hint="Trigger RTH when battery reserve drops below 4 min.">
+          <Row
+            label="Auto return-to-home"
+            hint="Trigger RTH when battery reserve drops below 4 min."
+          >
             <Switch checked={autoRth} onCheckedChange={setAutoRth} />
           </Row>
-          <Row label="Geofence enforcement" hint="Block commands that would exit the mission corridor.">
+          <Row
+            label="Geofence enforcement"
+            hint="Block commands that would exit the mission corridor."
+          >
             <StatusBadge tone="success">STRICT</StatusBadge>
           </Row>
         </Panel>
@@ -123,10 +129,10 @@ function SettingsPage() {
         </Panel>
 
         <Panel title="OPERATOR PROFILE" eyebrow="Session" bodyClassName="p-4">
-          <DataRow label="Operator" value={OPERATOR.name} tone="primary" />
-          <DataRow label="Role" value={OPERATOR.role} />
-          <DataRow label="Operator ID" value={OPERATOR.id} />
-          <DataRow label="Airframe" value={DRONE_ID} />
+          <DataRow label="Operator" value={operator.name} tone="primary" />
+          <DataRow label="Role" value={operator.role} />
+          <DataRow label="Operator ID" value={operator.id} />
+          <DataRow label="Airframe" value={drone.id} />
           <DataRow label="Firmware" value="AEGIS-FC 4.2.1" />
           <DataRow label="Detector model" value="aegis-yolo-v8n · int8" />
           <DataRow label="Clearance" value="LEVEL 3 — PAYLOAD RELEASE" tone="success" />

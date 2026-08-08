@@ -14,6 +14,7 @@ import { AUTH_STAGES, useMission } from "@/lib/mission-store";
 import { CheckCircle2, CircleDot, Circle, KeyRound, PackageCheck, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DataRow, StatusBadge } from "./primitives";
+import { evaluatePayloadEligibility } from "@/domain/payload/payload-rules";
 
 export function AuthorizationChain({ compact }: { compact?: boolean | undefined }) {
   const { authStageIndex } = useMission();
@@ -51,9 +52,7 @@ export function AuthorizationChain({ compact }: { compact?: boolean | undefined 
               >
                 {stage.label}
               </div>
-              {!compact && (
-                <div className="text-[11px] text-muted-foreground">{stage.detail}</div>
-              )}
+              {!compact && <div className="text-[11px] text-muted-foreground">{stage.detail}</div>}
             </div>
           </li>
         );
@@ -67,7 +66,12 @@ export function PayloadAuthorizationDialog({ full }: { full?: boolean | undefine
   const [confirmed, setConfirmed] = useState(false);
   const payload = payloads[0];
   const released = payload?.status === "RELEASED";
-  const eligible = !!selectedTarget && selectedTarget.confidence >= 90 && !released;
+  const eligibility = evaluatePayloadEligibility(selectedTarget, payload, {
+    locationVerified: authStageIndex >= 2,
+    safetyValidated: authStageIndex >= 3,
+    operatorAuthorized: confirmed,
+  });
+  const eligible = eligibility.eligibleForAuthorization;
 
   return (
     <AlertDialog onOpenChange={() => setConfirmed(false)}>
@@ -134,7 +138,7 @@ export function PayloadAuthorizationDialog({ full }: { full?: boolean | undefine
         <AlertDialogFooter>
           <AlertDialogCancel className="text-[12px]">Cancel</AlertDialogCancel>
           <AlertDialogAction
-            disabled={!confirmed}
+            disabled={!eligibility.eligibleForRelease}
             onClick={authorizePayload}
             className="gap-2 bg-warning text-[12px] font-bold uppercase tracking-widest text-warning-foreground hover:bg-warning/90"
           >

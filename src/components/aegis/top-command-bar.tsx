@@ -1,8 +1,8 @@
 import { useMission } from "@/lib/mission-store";
-import { MISSION_ID, DRONE_ID, MISSION_TYPE } from "@/lib/mock-data";
 import { StatusBadge } from "./primitives";
 import { Bell, Cpu, Expand, Lock, Radio, Satellite, Signal } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { selectActiveAlertCount } from "@/domain/mission/selectors";
 
 function Metric({
   icon,
@@ -27,8 +27,18 @@ function Metric({
 }
 
 export function TopCommandBar({ onFullscreen }: { onFullscreen: () => void }) {
-  const { telemetry, missionState, utcTime, alerts, demoMode, cloudConnected } = useMission();
-  const activeAlerts = alerts.filter((a) => a.status === "ACTIVE").length;
+  const {
+    telemetry,
+    missionState,
+    utcTime,
+    alerts,
+    demoMode,
+    cloudConnected,
+    connections,
+    mission,
+    drone,
+  } = useMission();
+  const activeAlerts = selectActiveAlertCount(alerts);
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-surface px-4">
@@ -36,9 +46,9 @@ export function TopCommandBar({ onFullscreen }: { onFullscreen: () => void }) {
         <div className="leading-tight">
           <div className="label-xs">Mission</div>
           <div className="num text-[13px] font-semibold text-foreground">
-            {MISSION_ID}
+            {mission.id}
             <span className="ml-2 text-[11px] font-normal text-muted-foreground">
-              {DRONE_ID} · {MISSION_TYPE}
+              {drone.id} · {mission.type}
             </span>
           </div>
         </div>
@@ -59,20 +69,20 @@ export function TopCommandBar({ onFullscreen }: { onFullscreen: () => void }) {
         <Metric
           icon={<Lock className="size-3.5" />}
           label="Connection"
-          value="SECURE"
-          tone="text-success"
+          value={connections.drone === "CONNECTED" ? "SECURE" : connections.drone}
+          tone={connections.drone === "CONNECTED" ? "text-success" : "text-warning"}
         />
         <Metric
           icon={<Satellite className="size-3.5" />}
           label="GPS"
-          value={`${telemetry.satellites} SATS`}
-          tone="text-primary"
+          value={connections.gps === "CONNECTED" ? `${telemetry.satellites} SATS` : connections.gps}
+          tone={connections.gps === "CONNECTED" ? "text-primary" : "text-warning"}
         />
         <Metric
           icon={<Cpu className="size-3.5" />}
           label="AI Engine"
-          value="ACTIVE"
-          tone="text-success"
+          value={connections.ai === "CONNECTED" ? "ACTIVE" : connections.ai}
+          tone={connections.ai === "CONNECTED" ? "text-success" : "text-warning"}
         />
         <Metric
           icon={<Signal className="size-3.5" />}

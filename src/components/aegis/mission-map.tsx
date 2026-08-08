@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { useMission } from "@/lib/mission-store";
-import { GEOFENCE, HOME, NO_FLY_ZONE, WAYPOINTS } from "@/lib/mock-data";
 import { pathFrom, polygonFrom, project } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { Crosshair, Layers, Locate, Minus, Plus, Route } from "lucide-react";
@@ -23,23 +22,21 @@ export function MissionMap({
   showHeader?: boolean | undefined;
   replayPath?: [number, number][] | undefined;
 }) {
-  const { telemetry, missionState } = useMission();
+  const { telemetry, missionState, waypoints, geofence, noFlyZone, home } = useMission();
   const [zoom, setZoom] = useState(1);
   const [showRoute, setShowRoute] = useState(true);
   const [showZones, setShowZones] = useState(true);
 
   const drone = project(telemetry.lat, telemetry.lng);
   const completed = useMemo(
-    () => pathFrom(WAYPOINTS.slice(0, 3).map((w) => ({ lat: w.lat, lng: w.lng }))),
-    [],
+    () => pathFrom(waypoints.slice(0, 3).map((w) => ({ lat: w.lat, lng: w.lng }))),
+    [waypoints],
   );
   const projected = useMemo(
-    () => pathFrom(WAYPOINTS.slice(2).map((w) => ({ lat: w.lat, lng: w.lng }))),
-    [],
+    () => pathFrom(waypoints.slice(2).map((w) => ({ lat: w.lat, lng: w.lng }))),
+    [waypoints],
   );
-  const replay = replayPath
-    ? pathFrom(replayPath.map(([lat, lng]) => ({ lat, lng })))
-    : null;
+  const replay = replayPath ? pathFrom(replayPath.map(([lat, lng]) => ({ lat, lng }))) : null;
 
   return (
     <div className={cn("panel relative overflow-hidden", className)}>
@@ -71,7 +68,7 @@ export function MissionMap({
           {showZones && (
             <>
               <polygon
-                points={polygonFrom(GEOFENCE)}
+                points={polygonFrom(geofence)}
                 fill="color-mix(in oklab, var(--primary) 5%, transparent)"
                 stroke="var(--primary)"
                 strokeWidth="0.25"
@@ -79,7 +76,7 @@ export function MissionMap({
                 vectorEffect="non-scaling-stroke"
               />
               <polygon
-                points={polygonFrom(NO_FLY_ZONE)}
+                points={polygonFrom(noFlyZone)}
                 fill="color-mix(in oklab, var(--destructive) 12%, transparent)"
                 stroke="var(--destructive)"
                 strokeWidth="0.3"
@@ -130,27 +127,29 @@ export function MissionMap({
         </svg>
 
         {/* markers */}
-        {WAYPOINTS.filter((w) => w.kind !== "RETURN").map((w) => {
-          const p = project(w.lat, w.lng);
-          return (
-            <div
-              key={w.id}
-              className="absolute -translate-x-1/2 -translate-y-1/2"
-              style={{ left: `${p.x}%`, top: `${p.y}%` }}
-            >
+        {waypoints
+          .filter((w) => w.kind !== "RETURN")
+          .map((w) => {
+            const p = project(w.lat, w.lng);
+            return (
               <div
-                className="size-2.5 rotate-45 border"
-                style={{ borderColor: KIND_COLOR[w.kind], background: "var(--background)" }}
-              />
-              <span
-                className="num absolute left-4 top-1/2 -translate-y-1/2 whitespace-nowrap text-[9px] font-semibold"
-                style={{ color: KIND_COLOR[w.kind] }}
+                key={w.id}
+                className="absolute -translate-x-1/2 -translate-y-1/2"
+                style={{ left: `${p.x}%`, top: `${p.y}%` }}
               >
-                {w.id}
-              </span>
-            </div>
-          );
-        })}
+                <div
+                  className="size-2.5 rotate-45 border"
+                  style={{ borderColor: KIND_COLOR[w.kind], background: "var(--background)" }}
+                />
+                <span
+                  className="num absolute left-4 top-1/2 -translate-y-1/2 whitespace-nowrap text-[9px] font-semibold"
+                  style={{ color: KIND_COLOR[w.kind] }}
+                >
+                  {w.id}
+                </span>
+              </div>
+            );
+          })}
 
         {/* drone */}
         <div
@@ -174,7 +173,7 @@ export function MissionMap({
 
         {/* home marker */}
         {(() => {
-          const p = project(HOME.lat, HOME.lng);
+          const p = project(home.lat, home.lng);
           return (
             <div
               className="absolute -translate-x-1/2 -translate-y-1/2 text-success"

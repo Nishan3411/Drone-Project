@@ -16,7 +16,7 @@ import {
   YAxis,
 } from "recharts";
 import { Panel } from "@/components/aegis/primitives";
-import { ANALYTICS } from "@/lib/mock-data";
+import { useMission } from "@/lib/mission-store";
 
 export const Route = createFileRoute("/analytics")({
   head: () => ({
@@ -44,7 +44,12 @@ const tooltipStyle = {
   fontSize: 11,
   borderRadius: 2,
 };
-const PIE_COLORS = ["var(--primary)", "var(--chart-2)", "var(--warning)", "var(--muted-foreground)"];
+const PIE_COLORS = [
+  "var(--primary)",
+  "var(--chart-2)",
+  "var(--warning)",
+  "var(--muted-foreground)",
+];
 
 function KPI({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
@@ -57,6 +62,7 @@ function KPI({ label, value, sub }: { label: string; value: string; sub: string 
 }
 
 function AnalyticsPage() {
+  const { analytics } = useMission();
   return (
     <div className="space-y-3">
       <div>
@@ -77,118 +83,118 @@ function AnalyticsPage() {
         <Panel title="MISSION SUCCESS RATE" eyebrow="Monthly" bodyClassName="p-4">
           <div style={{ height: 260 }}>
             <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={ANALYTICS.successRate}>
-              <CartesianGrid stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="month" tick={axis} stroke="var(--border)" />
-              <YAxis tick={axis} stroke="var(--border)" width={30} />
-              <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "var(--surface-sunken)" }} />
-              <Bar dataKey="success" fill="var(--primary)" radius={[2, 2, 0, 0]} />
-              <Bar dataKey="aborted" fill="var(--destructive)" radius={[2, 2, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+              <BarChart data={analytics.successRate}>
+                <CartesianGrid stroke="var(--border)" vertical={false} />
+                <XAxis dataKey="month" tick={axis} stroke="var(--border)" />
+                <YAxis tick={axis} stroke="var(--border)" width={30} />
+                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "var(--surface-sunken)" }} />
+                <Bar dataKey="success" fill="var(--primary)" radius={[2, 2, 0, 0]} />
+                <Bar dataKey="aborted" fill="var(--destructive)" radius={[2, 2, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </Panel>
 
         <Panel title="AI CONFIDENCE TREND" eyebrow="Weekly" bodyClassName="p-4">
           <div style={{ height: 260 }}>
             <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={ANALYTICS.confidenceTrend}>
-              <CartesianGrid stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="week" tick={axis} stroke="var(--border)" />
-              <YAxis domain={[80, 100]} tick={axis} stroke="var(--border)" width={30} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Line
-                type="monotone"
-                dataKey="confidence"
-                stroke="var(--primary)"
-                strokeWidth={2}
-                dot={{ r: 2, fill: "var(--primary)" }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
+              <LineChart data={analytics.confidenceTrend}>
+                <CartesianGrid stroke="var(--border)" vertical={false} />
+                <XAxis dataKey="week" tick={axis} stroke="var(--border)" />
+                <YAxis domain={[80, 100]} tick={axis} stroke="var(--border)" width={30} />
+                <Tooltip contentStyle={tooltipStyle} />
+                <Line
+                  type="monotone"
+                  dataKey="confidence"
+                  stroke="var(--primary)"
+                  strokeWidth={2}
+                  dot={{ r: 2, fill: "var(--primary)" }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
           </div>
         </Panel>
 
         <Panel title="DETECTION CATEGORIES" eyebrow="805 objects" bodyClassName="p-4">
           <div style={{ height: 260 }}>
             <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-              <Pie
-                data={ANALYTICS.categories}
-                dataKey="value"
-                nameKey="name"
-                innerRadius={50}
-                outerRadius={85}
-                paddingAngle={2}
-                stroke="var(--card)"
-              >
-                {ANALYTICS.categories.map((_, i) => (
-                  <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
-                ))}
-              </Pie>
-              <Tooltip contentStyle={tooltipStyle} />
-            </PieChart>
-          </ResponsiveContainer>
+              <PieChart>
+                <Pie
+                  data={analytics.categories}
+                  dataKey="value"
+                  nameKey="name"
+                  innerRadius={50}
+                  outerRadius={85}
+                  paddingAngle={2}
+                  stroke="var(--card)"
+                >
+                  {analytics.categories.map((_, i) => (
+                    <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip contentStyle={tooltipStyle} />
+              </PieChart>
+            </ResponsiveContainer>
           </div>
         </Panel>
 
         <Panel title="BATTERY CONSUMPTION" eyebrow="Typical sortie" bodyClassName="p-4">
           <div style={{ height: 260 }}>
             <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={ANALYTICS.battery}>
-              <defs>
-                <linearGradient id="batfill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--primary)" stopOpacity={0.5} />
-                  <stop offset="100%" stopColor="var(--primary)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="min" tick={axis} stroke="var(--border)" unit="m" />
-              <YAxis tick={axis} stroke="var(--border)" width={30} unit="%" />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Area
-                type="monotone"
-                dataKey="consumption"
-                stroke="var(--primary)"
-                strokeWidth={2}
-                fill="url(#batfill)"
-              />
-            </AreaChart>
-          </ResponsiveContainer>
+              <AreaChart data={analytics.battery}>
+                <defs>
+                  <linearGradient id="batfill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="var(--primary)" stopOpacity={0.5} />
+                    <stop offset="100%" stopColor="var(--primary)" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid stroke="var(--border)" vertical={false} />
+                <XAxis dataKey="min" tick={axis} stroke="var(--border)" unit="m" />
+                <YAxis tick={axis} stroke="var(--border)" width={30} unit="%" />
+                <Tooltip contentStyle={tooltipStyle} />
+                <Area
+                  type="monotone"
+                  dataKey="consumption"
+                  stroke="var(--primary)"
+                  strokeWidth={2}
+                  fill="url(#batfill)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
           </div>
         </Panel>
 
         <Panel title="RESPONSE TIME" eyebrow="Seconds to decision" bodyClassName="p-4">
           <div style={{ height: 260 }}>
             <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={ANALYTICS.responseTime}>
-              <CartesianGrid stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="day" tick={axis} stroke="var(--border)" />
-              <YAxis tick={axis} stroke="var(--border)" width={30} unit="s" />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Line
-                type="monotone"
-                dataKey="sec"
-                stroke="var(--success)"
-                strokeWidth={2}
-                dot={{ r: 2, fill: "var(--success)" }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
+              <LineChart data={analytics.responseTime}>
+                <CartesianGrid stroke="var(--border)" vertical={false} />
+                <XAxis dataKey="day" tick={axis} stroke="var(--border)" />
+                <YAxis tick={axis} stroke="var(--border)" width={30} unit="s" />
+                <Tooltip contentStyle={tooltipStyle} />
+                <Line
+                  type="monotone"
+                  dataKey="sec"
+                  stroke="var(--success)"
+                  strokeWidth={2}
+                  dot={{ r: 2, fill: "var(--success)" }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
           </div>
         </Panel>
 
         <Panel title="MISSION ACTIVITY" eyebrow="Sorties per day" bodyClassName="p-4">
           <div style={{ height: 260 }}>
             <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={ANALYTICS.activity}>
-              <CartesianGrid stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="day" tick={axis} stroke="var(--border)" />
-              <YAxis tick={axis} stroke="var(--border)" width={30} />
-              <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "var(--surface-sunken)" }} />
-              <Bar dataKey="missions" fill="var(--chart-2)" radius={[2, 2, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+              <BarChart data={analytics.activity}>
+                <CartesianGrid stroke="var(--border)" vertical={false} />
+                <XAxis dataKey="day" tick={axis} stroke="var(--border)" />
+                <YAxis tick={axis} stroke="var(--border)" width={30} />
+                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "var(--surface-sunken)" }} />
+                <Bar dataKey="missions" fill="var(--chart-2)" radius={[2, 2, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </Panel>
       </div>

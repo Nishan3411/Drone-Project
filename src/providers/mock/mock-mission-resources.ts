@@ -1,0 +1,31 @@
+import {
+  ANALYTICS,
+  DRONE_ID,
+  GEOFENCE,
+  HOME,
+  INITIAL_ALERTS,
+  INITIAL_DETECTIONS,
+  MISSION_HISTORY,
+  MISSION_ID,
+  MISSION_TYPE,
+  NO_FLY_ZONE,
+  OPERATION_AREA,
+  OPERATOR,
+  PAYLOADS,
+  WAYPOINTS,
+} from "@/lib/mock-data";
+
+export const mockMissionResources = {
+  mission: { id: MISSION_ID, type: MISSION_TYPE, operationArea: OPERATION_AREA },
+  drone: { id: DRONE_ID },
+  operator: OPERATOR,
+  home: HOME,
+  waypoints: WAYPOINTS,
+  geofence: GEOFENCE,
+  noFlyZone: NO_FLY_ZONE,
+  initialAlerts: INITIAL_ALERTS,
+  initialDetections: INITIAL_DETECTIONS,
+  payloads: PAYLOADS,
+  missionHistory: MISSION_HISTORY,
+  analytics: ANALYTICS,
+} as const;

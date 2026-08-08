@@ -2,6 +2,7 @@ import { useMission } from "@/lib/mission-store";
 import { DataRow, Panel, StatusBadge } from "./primitives";
 import { Brain, CheckCircle2, ShieldAlert, Target } from "lucide-react";
 import { PayloadAuthorizationDialog } from "./payload-authorization";
+import { evaluatePayloadEligibility } from "@/domain/payload/payload-rules";
 
 const CHECKS = [
   "Target detected and classified",
@@ -28,7 +29,11 @@ export function TargetIntelligence({ className }: { className?: string }) {
     );
   }
 
-  const eligible = selectedTarget.confidence >= 90 && selectedTarget.status === "TRACKING";
+  const eligibility = evaluatePayloadEligibility(selectedTarget, payloads[0], {
+    locationVerified: authStageIndex >= 2,
+    safetyValidated: authStageIndex >= 3,
+    operatorAuthorized: authStageIndex >= 4,
+  });
 
   return (
     <Panel
@@ -86,7 +91,9 @@ export function TargetIntelligence({ className }: { className?: string }) {
         <div className="mt-3 rounded-sm border border-success/30 bg-success/10 px-2.5 py-2">
           <div className="label-xs">Recommendation</div>
           <div className="text-[13px] font-semibold text-success">
-            {eligible ? "PAYLOAD DELIVERY ELIGIBLE" : "HOLD — CRITERIA NOT MET"}
+            {eligibility.eligibleForAuthorization
+              ? "PAYLOAD DELIVERY ELIGIBLE"
+              : "HOLD — CRITERIA NOT MET"}
           </div>
         </div>
       </div>

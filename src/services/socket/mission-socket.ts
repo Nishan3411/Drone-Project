@@ -1,0 +1,35 @@
+import { io, type Socket } from "socket.io-client";
+import { runtimeConfig } from "@/config/runtime";
+import type { Telemetry } from "@/lib/mission-types";
+import { authToken } from "@/services/api/api-client";
+
+interface TelemetryEvent extends Partial<Telemetry> {
+  sequence: number;
+  missionId: string;
+  recordedAt: string;
+}
+let socket: Socket | undefined;
+
+export function connectMissionSocket(
+  missionId: string,
+  handlers: {
+    onTelemetry: (event: TelemetryEvent) => void;
+    onConnection: (connected: boolean) => void;
+  },
+) {
+  socket = io(runtimeConfig.socketUrl || "http://localhost:4000", {
+    transports: ["websocket"],
+    reconnection: true,
+    auth: { token: authToken.get() },
+  });
+  socket.on("connect", () => {
+    handlers.onConnection(true);
+    socket?.emit("mission:join", missionId);
+  });
+  socket.on("disconnect", () => handlers.onConnection(false));
+  socket.on("drone:telemetry", handlers.onTelemetry);
+  return () => {
+    socket?.disconnect();
+    socket = undefined;
+  };
+}

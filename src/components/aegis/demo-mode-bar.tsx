@@ -1,10 +1,10 @@
 import { useMission } from "@/lib/mission-store";
 import { cn } from "@/lib/utils";
-import { FlaskConical, Radio } from "lucide-react";
+import { FlaskConical, Radio, RotateCcw } from "lucide-react";
 import { formatDuration } from "@/lib/mission-store";
 
 export function DemoModeBar() {
-  const { demoMode, setDemoMode, missionState, telemetry, progress } = useMission();
+  const { demoMode, setDemoMode, resetDemo, missionState, telemetry, progress } = useMission();
 
   return (
     <footer className="flex h-9 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[11px]">
@@ -21,6 +21,15 @@ export function DemoModeBar() {
         <FlaskConical className="size-3.5" />
         Demo Mission Mode {demoMode ? "ON" : "OFF"}
       </button>
+      {demoMode && (
+        <button
+          onClick={resetDemo}
+          className="inline-flex items-center gap-1 text-muted-foreground hover:text-primary"
+          title="Reset deterministic SIH demo scenario"
+        >
+          <RotateCcw className="size-3" /> Reset scenario
+        </button>
+      )}
       <span className="hidden text-muted-foreground sm:inline">
         {demoMode
           ? "Simulated telemetry — not live drone data"
@@ -29,7 +38,8 @@ export function DemoModeBar() {
 
       <div className="ml-auto flex items-center gap-4">
         <span className="num text-muted-foreground">
-          Flight time <span className="text-foreground">{formatDuration(telemetry.flightTimeSec)}</span>
+          Flight time{" "}
+          <span className="text-foreground">{formatDuration(telemetry.flightTimeSec)}</span>
         </span>
         <span className="num text-muted-foreground">
           Mission progress <span className="text-primary">{(progress * 100).toFixed(0)}%</span>

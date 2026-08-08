@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
-import { MISSION_HISTORY } from "@/lib/mock-data";
+import { useMission } from "@/lib/mission-store";
+import { selectMissionRecord } from "@/domain/mission/selectors";
 import { project } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { Clock, Download, Route as RouteIcon } from "lucide-react";
+import { runtimeConfig } from "@/config/runtime";
 
 export const Route = createFileRoute("/history")({
   head: () => ({
@@ -26,10 +28,13 @@ export const Route = createFileRoute("/history")({
 });
 
 function HistoryPage() {
-  const [activeId, setActiveId] = useState(MISSION_HISTORY[0]!.id);
-  const active = MISSION_HISTORY.find((m) => m.id === activeId)!;
+  const { missionHistory } = useMission();
+  const [activeId, setActiveId] = useState(missionHistory[0]!.id);
+  const active = selectMissionRecord(missionHistory, activeId) ?? missionHistory[0]!;
   const pts = active.path.map(([lat, lng]) => project(lat, lng));
-  const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+  const d = pts
+    .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+    .join(" ");
 
   return (
     <div className="space-y-3">
@@ -40,7 +45,11 @@ function HistoryPage() {
         </p>
       </div>
 
-      <Panel title="MISSION ARCHIVE" eyebrow={`${MISSION_HISTORY.length} records`} bodyClassName="overflow-x-auto">
+      <Panel
+        title="MISSION ARCHIVE"
+        eyebrow={`${missionHistory.length} records`}
+        bodyClassName="overflow-x-auto"
+      >
         <table className="w-full text-left text-[12px]">
           <thead>
             <tr className="border-b border-border text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
@@ -62,7 +71,7 @@ function HistoryPage() {
             </tr>
           </thead>
           <tbody>
-            {MISSION_HISTORY.map((m) => (
+            {missionHistory.map((m) => (
               <tr
                 key={m.id}
                 onClick={() => setActiveId(m.id)}
@@ -115,7 +124,14 @@ function HistoryPage() {
               <path d={d} fill="none" stroke="var(--primary)" strokeWidth="3" opacity="0.85" />
               {pts.map((p, i) => (
                 <g key={i}>
-                  <circle cx={p.x} cy={p.y} r="7" fill="var(--surface-sunken)" stroke="var(--primary)" strokeWidth="2" />
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r="7"
+                    fill="var(--surface-sunken)"
+                    stroke="var(--primary)"
+                    strokeWidth="2"
+                  />
                   <text
                     x={p.x + 12}
                     y={p.y + 4}
@@ -136,7 +152,16 @@ function HistoryPage() {
             title="MISSION REPORT"
             eyebrow={active.date}
             action={
-              <button className="inline-flex items-center gap-1.5 rounded-sm border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground hover:border-primary/40 hover:text-primary">
+              <button
+                onClick={() =>
+                  window.open(
+                    `${runtimeConfig.apiBaseUrl}/missions/${active.id}/report.csv`,
+                    "_blank",
+                    "noopener,noreferrer",
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-sm border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground hover:border-primary/40 hover:text-primary"
+              >
                 <Download className="size-3" /> Export
               </button>
             }

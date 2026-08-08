@@ -7,6 +7,7 @@ import {
 import { useMission } from "@/lib/mission-store";
 import { cn } from "@/lib/utils";
 import { Lock, Package, ShieldCheck, Unlock } from "lucide-react";
+import { evaluatePayloadEligibility } from "@/domain/payload/payload-rules";
 
 export const Route = createFileRoute("/payload")({
   head: () => ({
@@ -28,7 +29,7 @@ export const Route = createFileRoute("/payload")({
 });
 
 function PayloadPage() {
-  const { payloads, selectedTarget, resetAuth } = useMission();
+  const { payloads, selectedTarget, resetAuth, authStageIndex } = useMission();
 
   return (
     <div className="space-y-3">
@@ -51,6 +52,11 @@ function PayloadPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           {payloads.map((p) => {
             const released = p.status === "RELEASED";
+            const eligibility = evaluatePayloadEligibility(selectedTarget, p, {
+              locationVerified: authStageIndex >= 2,
+              safetyValidated: authStageIndex >= 3,
+              operatorAuthorized: authStageIndex >= 4,
+            });
             return (
               <Panel
                 key={p.id}
@@ -105,7 +111,7 @@ function PayloadPage() {
                   <DataRow
                     label="AI recommendation"
                     value={
-                      p.id === "PL-01" && (selectedTarget?.confidence ?? 0) >= 90
+                      p.id === "PL-01" && eligibility.eligibleForAuthorization
                         ? "AUTHORIZED CONDITION MET"
                         : "HOLD"
                     }

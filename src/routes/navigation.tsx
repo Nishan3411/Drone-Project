@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { MissionMap } from "@/components/aegis/mission-map";
 import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
-import { WAYPOINTS } from "@/lib/mock-data";
 import { useMission } from "@/lib/mission-store";
+import { selectCurrentWaypoint } from "@/domain/mission/selectors";
 import { cn } from "@/lib/utils";
 import {
   CircleDashed,
@@ -44,8 +44,8 @@ const KIND_ICON = {
 } as const;
 
 function NavigationPage() {
-  const { telemetry } = useMission();
-  const current = WAYPOINTS.find((w) => w.status === "CURRENT");
+  const { telemetry, waypoints } = useMission();
+  const current = selectCurrentWaypoint(waypoints);
 
   const tool =
     "flex items-center gap-2 rounded-sm border border-border bg-elevated/50 px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary";
@@ -61,7 +61,7 @@ function NavigationPage() {
 
       <div className="grid gap-3 xl:grid-cols-[260px_1fr_260px]">
         <Panel title="MISSION ROUTE" eyebrow="6 nodes" bodyClassName="p-3 space-y-1.5">
-          {WAYPOINTS.map((w, i) => {
+          {waypoints.map((w, i) => {
             const Icon = KIND_ICON[w.kind];
             return (
               <div

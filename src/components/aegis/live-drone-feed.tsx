@@ -2,6 +2,7 @@ import { useMission } from "@/lib/mission-store";
 import { cn } from "@/lib/utils";
 import { Camera, Circle, Crosshair, Maximize2, Video } from "lucide-react";
 import type { Detection } from "@/lib/mission-types";
+import { DataState } from "@/components/shared/data-state";
 
 function BoundingBox({
   d,
@@ -43,8 +44,25 @@ function BoundingBox({
 }
 
 export function LiveDroneFeed({ className }: { className?: string }) {
-  const { detections, selectedTargetId, selectTarget, telemetry, utcTime, missionState } =
-    useMission();
+  const {
+    detections,
+    selectedTargetId,
+    selectTarget,
+    telemetry,
+    utcTime,
+    missionState,
+    connections,
+  } = useMission();
+
+  if (connections.camera !== "CONNECTED") {
+    return (
+      <div className={cn("panel overflow-hidden", className)}>
+        <DataState state="unavailable" title="Camera feed unavailable">
+          Enable Demo Mission Mode or connect a live camera source.
+        </DataState>
+      </div>
+    );
+  }
 
   return (
     <div className={cn("panel relative overflow-hidden", className)}>
@@ -52,8 +70,20 @@ export function LiveDroneFeed({ className }: { className?: string }) {
       <div className="absolute inset-0 bg-[radial-gradient(120%_90%_at_20%_10%,color-mix(in_oklab,var(--secondary)_16%,transparent),transparent_60%),radial-gradient(100%_80%_at_80%_90%,color-mix(in_oklab,var(--success)_10%,transparent),transparent_60%)] bg-surface" />
       <div className="tech-grid absolute inset-0 opacity-40" />
       <svg className="absolute inset-0 size-full opacity-45" viewBox="0 0 100 60" aria-hidden>
-        <path d="M-5 42 L40 20 L58 26 L105 8" stroke="var(--muted-foreground)" strokeWidth="0.4" fill="none" opacity="0.5" />
-        <path d="M-5 52 L30 38 L70 44 L105 30" stroke="var(--muted-foreground)" strokeWidth="0.3" fill="none" opacity="0.35" />
+        <path
+          d="M-5 42 L40 20 L58 26 L105 8"
+          stroke="var(--muted-foreground)"
+          strokeWidth="0.4"
+          fill="none"
+          opacity="0.5"
+        />
+        <path
+          d="M-5 52 L30 38 L70 44 L105 30"
+          stroke="var(--muted-foreground)"
+          strokeWidth="0.3"
+          fill="none"
+          opacity="0.35"
+        />
         <rect x="12" y="26" width="14" height="10" fill="var(--muted-foreground)" opacity="0.08" />
         <rect x="62" y="14" width="18" height="12" fill="var(--muted-foreground)" opacity="0.07" />
         <rect x="40" y="42" width="22" height="14" fill="var(--muted-foreground)" opacity="0.06" />
@@ -122,7 +152,8 @@ export function LiveDroneFeed({ className }: { className?: string }) {
             HDG <span className="text-foreground">{telemetry.heading.toFixed(0)}°</span>
           </span>
           <span>
-            MODE <span className="text-primary">{missionState === "MANUAL" ? "MANUAL" : "AUTO"}</span>
+            MODE{" "}
+            <span className="text-primary">{missionState === "MANUAL" ? "MANUAL" : "AUTO"}</span>
           </span>
         </div>
         <div className="num flex items-center gap-3 text-[11px]">

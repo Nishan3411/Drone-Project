@@ -13,7 +13,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { OPERATOR } from "@/lib/mock-data";
+import { useMission } from "@/lib/mission-store";
 
 const NAV = [
   { n: "01", to: "/", label: "Mission Dashboard", icon: LayoutDashboard },
@@ -26,14 +26,9 @@ const NAV = [
   { n: "08", to: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
-export function AppSidebar({
-  collapsed,
-  onToggle,
-}: {
-  collapsed: boolean;
-  onToggle: () => void;
-}) {
+export function AppSidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { operator } = useMission();
 
   return (
     <aside
@@ -107,9 +102,9 @@ export function AppSidebar({
           </div>
           {!collapsed && (
             <div className="min-w-0">
-              <div className="truncate text-[12px] font-semibold">{OPERATOR.name}</div>
+              <div className="truncate text-[12px] font-semibold">{operator.name}</div>
               <div className="truncate text-[10px] text-muted-foreground">
-                {OPERATOR.role} · {OPERATOR.id}
+                {operator.role} · {operator.id}
               </div>
             </div>
           )}

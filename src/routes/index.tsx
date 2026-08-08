@@ -1,12 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  BatteryMedium,
-  Gauge,
-  Mountain,
-  Package,
-  Satellite,
-  SignalHigh,
-} from "lucide-react";
+import { BatteryMedium, Gauge, Mountain, Package, Satellite, SignalHigh } from "lucide-react";
 import { TelemetryCard } from "@/components/aegis/telemetry-card";
 import { LiveDroneFeed } from "@/components/aegis/live-drone-feed";
 import { TargetIntelligence } from "@/components/aegis/target-intelligence";
@@ -16,7 +9,7 @@ import { MissionControls, ConnectionStatus } from "@/components/aegis/mission-co
 import { BatteryPrediction } from "@/components/aegis/battery-prediction";
 import { TelemetryPanel } from "@/components/aegis/telemetry-panel";
 import { batteryIntelligence, useMission } from "@/lib/mission-store";
-import { MISSION_ID, OPERATION_AREA } from "@/lib/mock-data";
+import { selectPrimaryPayload } from "@/domain/mission/selectors";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -38,9 +31,9 @@ export const Route = createFileRoute("/")({
 });
 
 function Dashboard() {
-  const { telemetry, payloads } = useMission();
+  const { telemetry, payloads, mission } = useMission();
   const bi = batteryIntelligence(telemetry.battery, telemetry.distanceHome);
-  const payload = payloads[0];
+  const payload = selectPrimaryPayload(payloads);
 
   return (
     <div className="space-y-3">
@@ -48,7 +41,7 @@ function Dashboard() {
         <div>
           <h1 className="font-display text-[28px] font-bold leading-tight">Mission Dashboard</h1>
           <p className="text-[12px] text-muted-foreground">
-            {MISSION_ID} · {OPERATION_AREA} · Autonomous medical delivery sortie
+            {mission.id} · {mission.operationArea} · Autonomous medical delivery sortie
           </p>
         </div>
       </div>
