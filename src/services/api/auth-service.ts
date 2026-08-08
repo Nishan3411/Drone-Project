@@ -23,7 +23,11 @@ export const authService = {
     authToken.set(response.data.token);
     return response.data.user;
   },
-  logout() {
-    authToken.clear();
+  async logout() {
+    try {
+      await apiRequest<void>("/auth/logout", { method: "POST" });
+    } finally {
+      authToken.clear();
+    }
   },
 };

@@ -7,10 +7,35 @@ export const demoStore = {
   users: [
     {
       id: "OPS-114",
+      email: "operator@aegis.local",
+      passwordHash: hashSync("AegisDemo!2026", 10),
+      displayName: "Rahul Operator",
+      role: "operator" as Role,
+      status: "ACTIVE" as const,
+    },
+    {
+      id: "CMD-201",
       email: "commander@aegis.local",
       passwordHash: hashSync("AegisDemo!2026", 10),
       displayName: "Cpt. R. Deshmukh",
       role: "commander" as Role,
+      status: "ACTIVE" as const,
+    },
+    {
+      id: "OBS-101",
+      email: "observer@aegis.local",
+      passwordHash: hashSync("AegisDemo!2026", 10),
+      displayName: "Anita Observer",
+      role: "observer" as Role,
+      status: "ACTIVE" as const,
+    },
+    {
+      id: "ADM-001",
+      email: "admin@aegis.local",
+      passwordHash: hashSync("AegisDemo!2026", 10),
+      displayName: "System Administrator",
+      role: "admin" as Role,
+      status: "ACTIVE" as const,
     },
   ],
   drones: [
@@ -26,7 +51,7 @@ export const demoStore = {
     {
       id: "AG-2026-042",
       droneId: "AEGIS-D01",
-      commanderId: "OPS-114",
+      commanderId: "CMD-201",
       name: "Medical Delivery Sortie",
       type: "Emergency Medical Delivery",
       operationArea: "Ahmedabad Sector 07",
@@ -75,6 +100,9 @@ export const demoStore = {
   commands: [] as Record<string, unknown>[],
   events: [] as Record<string, unknown>[],
   authorizations: [] as Record<string, unknown>[],
+  rescueSupplyMissions: [] as Record<string, unknown>[],
+  deliveryEvidence: [] as Record<string, unknown>[],
+  auditEvents: [] as Record<string, unknown>[],
 };
 
 export function appendEvent(missionId: string, type: string, payload: unknown, actorId?: string) {

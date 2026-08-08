@@ -4,9 +4,42 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash VARCHAR(255) NOT NULL,
   display_name VARCHAR(120) NOT NULL,
   role ENUM('observer','operator','commander','admin') NOT NULL DEFAULT 'observer',
-  active BOOLEAN NOT NULL DEFAULT TRUE,
+  status ENUM('ACTIVE','DISABLED','LOCKED') NOT NULL DEFAULT 'ACTIVE',
+  last_login_at DATETIME(3),
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  id CHAR(36) PRIMARY KEY,
+  user_id CHAR(36) NOT NULL,
+  expires_at DATETIME(3) NOT NULL,
+  revoked_at DATETIME(3),
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_auth_sessions_user_active (user_id,revoked_at,expires_at)
+);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id CHAR(36),
+  role ENUM('observer','operator','commander','admin'),
+  action VARCHAR(80) NOT NULL,
+  mission_id VARCHAR(64),
+  target_id VARCHAR(64),
+  result ENUM('SUCCESS','DENIED','FAILED') NOT NULL,
+  metadata JSON NOT NULL,
+  occurred_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  INDEX idx_audit_action_time (action,occurred_at),
+  INDEX idx_audit_mission_time (mission_id,occurred_at)
+);
+
+CREATE TABLE IF NOT EXISTS system_settings (
+  setting_key VARCHAR(120) PRIMARY KEY,
+  setting_value JSON NOT NULL,
+  updated_by CHAR(36),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (updated_by) REFERENCES users(id)
 );
 
 CREATE TABLE IF NOT EXISTS drones (
@@ -24,6 +57,15 @@ CREATE TABLE IF NOT EXISTS missions (
   started_at DATETIME(3), ended_at DATETIME(3), created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   FOREIGN KEY (drone_id) REFERENCES drones(id), FOREIGN KEY (commander_id) REFERENCES users(id),
   INDEX idx_missions_status_created (status, created_at)
+);
+
+CREATE TABLE IF NOT EXISTS mission_members (
+  mission_id VARCHAR(64) NOT NULL,
+  user_id CHAR(36) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (mission_id,user_id),
+  FOREIGN KEY (mission_id) REFERENCES missions(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS waypoints (
@@ -46,7 +88,14 @@ CREATE TABLE IF NOT EXISTS detections (
   id VARCHAR(64) PRIMARY KEY, mission_id VARCHAR(64) NOT NULL, class VARCHAR(64) NOT NULL,
   status VARCHAR(32) NOT NULL, priority VARCHAR(16) NOT NULL, confidence DECIMAL(5,2) NOT NULL,
   latitude DECIMAL(10,7), longitude DECIMAL(10,7), first_seen_at DATETIME(3) NOT NULL, last_seen_at DATETIME(3) NOT NULL,
-  bbox JSON, model_version VARCHAR(80), FOREIGN KEY (mission_id) REFERENCES missions(id) ON DELETE CASCADE,
+  bbox JSON, model_version VARCHAR(80), track_id VARCHAR(64), activity VARCHAR(40), source VARCHAR(24),
+  model_class_id INT, model_class_name VARCHAR(64), needs_review BOOLEAN NOT NULL DEFAULT FALSE,
+  simulated_location BOOLEAN NOT NULL DEFAULT FALSE, operator_decision VARCHAR(40),
+  location_source VARCHAR(24) NOT NULL DEFAULT 'simulated', accuracy_m DECIMAL(10,2),
+  location_captured_at DATETIME(3), location_operator_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+  decided_by CHAR(36), decided_at DATETIME(3),
+  FOREIGN KEY (mission_id) REFERENCES missions(id) ON DELETE CASCADE,
+  FOREIGN KEY (decided_by) REFERENCES users(id),
   INDEX idx_detection_mission_seen (mission_id, last_seen_at)
 );
 
@@ -54,6 +103,8 @@ CREATE TABLE IF NOT EXISTS alerts (
   id VARCHAR(64) PRIMARY KEY, mission_id VARCHAR(64) NOT NULL, severity VARCHAR(16) NOT NULL,
   category VARCHAR(32) NOT NULL, title VARCHAR(160) NOT NULL, message TEXT NOT NULL,
   latitude DECIMAL(10,7), longitude DECIMAL(10,7), status VARCHAR(24) NOT NULL,
+  location_source VARCHAR(24), accuracy_m DECIMAL(10,2), location_captured_at DATETIME(3),
+  location_operator_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
   acknowledged_by CHAR(36), acknowledged_at DATETIME(3), created_at DATETIME(3) NOT NULL,
   FOREIGN KEY (mission_id) REFERENCES missions(id) ON DELETE CASCADE, FOREIGN KEY (acknowledged_by) REFERENCES users(id),
   INDEX idx_alerts_mission_status (mission_id, status, created_at)
@@ -99,6 +150,64 @@ CREATE TABLE IF NOT EXISTS geofences (
   id CHAR(36) PRIMARY KEY, mission_id VARCHAR(64) NOT NULL, name VARCHAR(120) NOT NULL,
   policy ENUM('ALLOW','DENY') NOT NULL, polygon JSON NOT NULL, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   FOREIGN KEY (mission_id) REFERENCES missions(id)
+);
+
+CREATE TABLE IF NOT EXISTS rescue_supply_missions (
+  id CHAR(36) PRIMARY KEY,
+  mission_id VARCHAR(64) NOT NULL,
+  detection_id VARCHAR(64) NOT NULL,
+  target_id VARCHAR(64) NOT NULL,
+  payload_id VARCHAR(64) NOT NULL,
+  payload_kind ENUM('food','medicine','rescue_kit') NOT NULL,
+  payload_name VARCHAR(120) NOT NULL,
+  quantity INT UNSIGNED NOT NULL,
+  unit_weight_kg DECIMAL(7,3) NOT NULL,
+  total_weight_kg DECIMAL(7,3) NOT NULL,
+  capacity_kg DECIMAL(7,3) NOT NULL,
+  status ENUM('PENDING','AUTHORIZED','DISPATCHED','DELIVERED','FAILED','CANCELLED') NOT NULL DEFAULT 'PENDING',
+  latitude DECIMAL(10,7) NOT NULL,
+  longitude DECIMAL(10,7) NOT NULL,
+  simulated_location BOOLEAN NOT NULL DEFAULT TRUE,
+  location_source VARCHAR(24) NOT NULL DEFAULT 'simulated',
+  accuracy_m DECIMAL(10,2), location_captured_at DATETIME(3),
+  location_operator_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+  command_id CHAR(36),
+  created_by CHAR(36) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  authorized_by CHAR(36),
+  authorized_at DATETIME(3),
+  authorization_expires_at DATETIME(3),
+  dispatched_at DATETIME(3),
+  delivered_at DATETIME(3),
+  failure_reason VARCHAR(500),
+  FOREIGN KEY (mission_id) REFERENCES missions(id),
+  FOREIGN KEY (detection_id) REFERENCES detections(id),
+  FOREIGN KEY (payload_id) REFERENCES payloads(id),
+  FOREIGN KEY (created_by) REFERENCES users(id),
+  INDEX idx_rescue_supply_mission_status (mission_id, status, created_at)
+);
+
+CREATE TABLE IF NOT EXISTS supply_delivery_evidence (
+  id CHAR(36) PRIMARY KEY,
+  supply_mission_id CHAR(36) NOT NULL UNIQUE,
+  mission_id VARCHAR(64) NOT NULL,
+  target_id VARCHAR(64) NOT NULL,
+  payload_kind ENUM('food','medicine','rescue_kit') NOT NULL,
+  payload_name VARCHAR(120) NOT NULL,
+  quantity INT UNSIGNED NOT NULL,
+  total_weight_kg DECIMAL(7,3) NOT NULL,
+  operator_id CHAR(36) NOT NULL,
+  authorizer_id CHAR(36) NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  authorized_at DATETIME(3) NOT NULL,
+  dispatched_at DATETIME(3) NOT NULL,
+  delivered_at DATETIME(3) NOT NULL,
+  final_status ENUM('DELIVERED','FAILED') NOT NULL,
+  failure_reason VARCHAR(500),
+  evidence JSON NOT NULL,
+  FOREIGN KEY (supply_mission_id) REFERENCES rescue_supply_missions(id),
+  FOREIGN KEY (mission_id) REFERENCES missions(id),
+  INDEX idx_supply_evidence_mission_delivery (mission_id, delivered_at)
 );
 
 CREATE TABLE IF NOT EXISTS system_logs (

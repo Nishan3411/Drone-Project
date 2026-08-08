@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
+import { SupplyWorkflowError } from "../services/supply-workflow";
 
 export function notFound(req: Request, res: Response) {
   res
@@ -16,6 +17,10 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
         details: error.flatten(),
       },
     });
+    return;
+  }
+  if (error instanceof SupplyWorkflowError) {
+    res.status(error.status).json({ error: { code: error.code, message: error.message } });
     return;
   }
   const message = error instanceof Error ? error.message : "Unexpected server error";

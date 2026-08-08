@@ -28,7 +28,7 @@ export const Route = createFileRoute("/history")({
 });
 
 function HistoryPage() {
-  const { missionHistory } = useMission();
+  const { missionHistory, rescueTimeline } = useMission();
   const [activeId, setActiveId] = useState(missionHistory[0]!.id);
   const active = selectMissionRecord(missionHistory, activeId) ?? missionHistory[0]!;
   const pts = active.path.map(([lat, lng]) => project(lat, lng));
@@ -98,6 +98,25 @@ function HistoryPage() {
           </tbody>
         </table>
       </Panel>
+
+      {rescueTimeline.length > 0 && (
+        <Panel
+          title="CURRENT RESCUE MISSION EVENTS"
+          eyebrow={`${rescueTimeline.length} operator decisions`}
+          bodyClassName="p-4"
+        >
+          <ol className="relative space-y-3 border-l border-primary/40 pl-4">
+            {rescueTimeline.map((event, index) => (
+              <li key={`${event.t}-${index}`} className="relative">
+                <span className="absolute -left-[21px] top-1 size-2 rounded-full bg-primary" />
+                <div className="num text-[10px] text-muted-foreground">{event.t}</div>
+                <div className="text-[12px] font-semibold tracking-wide">{event.label}</div>
+                <div className="text-[11px] text-muted-foreground">{event.detail}</div>
+              </li>
+            ))}
+          </ol>
+        </Panel>
+      )}
 
       <div className="grid gap-3 xl:grid-cols-[1.4fr_1fr]">
         <Panel

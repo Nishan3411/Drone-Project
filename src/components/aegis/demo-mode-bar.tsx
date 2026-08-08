@@ -4,12 +4,12 @@ import { FlaskConical, Radio, RotateCcw } from "lucide-react";
 import { formatDuration } from "@/lib/mission-store";
 
 export function DemoModeBar() {
-  const { demoMode, setDemoMode, resetDemo, missionState, telemetry, progress } = useMission();
+  const { demoMode, resetDemo, missionState, telemetry, progress } = useMission();
 
   return (
     <footer className="flex h-9 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[11px]">
       <button
-        onClick={() => setDemoMode(!demoMode)}
+        disabled
         className={cn(
           "inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-bold uppercase tracking-[0.14em] transition-colors",
           demoMode
@@ -19,7 +19,7 @@ export function DemoModeBar() {
         aria-pressed={demoMode}
       >
         <FlaskConical className="size-3.5" />
-        Demo Mission Mode {demoMode ? "ON" : "OFF"}
+        {demoMode ? "DEMO / SIMULATION MODE" : "LIVE MODE"}
       </button>
       {demoMode && (
         <button
@@ -32,8 +32,8 @@ export function DemoModeBar() {
       )}
       <span className="hidden text-muted-foreground sm:inline">
         {demoMode
-          ? "Simulated telemetry — not live drone data"
-          : "Simulation paused — awaiting live telemetry link"}
+          ? "SIMULATION — not live drone data"
+          : "LIVE TELEMETRY UNAVAILABLE — awaiting authenticated device link"}
       </span>
 
       <div className="ml-auto flex items-center gap-4">

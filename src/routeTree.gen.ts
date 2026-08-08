@@ -14,6 +14,7 @@ import { Route as AlertsRouteImport } from './routes/alerts'
 import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as DetectionRouteImport } from './routes/detection'
 import { Route as HistoryRouteImport } from './routes/history'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as NavigationRouteImport } from './routes/navigation'
 import { Route as PayloadRouteImport } from './routes/payload'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -43,6 +44,11 @@ const HistoryRoute = HistoryRouteImport.update({
   path: '/history',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const NavigationRoute = NavigationRouteImport.update({
   id: '/navigation',
   path: '/navigation',
@@ -65,6 +71,7 @@ export interface FileRoutesByFullPath {
   '/analytics': typeof AnalyticsRoute
   '/detection': typeof DetectionRoute
   '/history': typeof HistoryRoute
+  '/login': typeof LoginRoute
   '/navigation': typeof NavigationRoute
   '/payload': typeof PayloadRoute
   '/settings': typeof SettingsRoute
@@ -75,6 +82,7 @@ export interface FileRoutesByTo {
   '/analytics': typeof AnalyticsRoute
   '/detection': typeof DetectionRoute
   '/history': typeof HistoryRoute
+  '/login': typeof LoginRoute
   '/navigation': typeof NavigationRoute
   '/payload': typeof PayloadRoute
   '/settings': typeof SettingsRoute
@@ -86,6 +94,7 @@ export interface FileRoutesById {
   '/analytics': typeof AnalyticsRoute
   '/detection': typeof DetectionRoute
   '/history': typeof HistoryRoute
+  '/login': typeof LoginRoute
   '/navigation': typeof NavigationRoute
   '/payload': typeof PayloadRoute
   '/settings': typeof SettingsRoute
@@ -98,6 +107,7 @@ export interface FileRouteTypes {
     | '/analytics'
     | '/detection'
     | '/history'
+    | '/login'
     | '/navigation'
     | '/payload'
     | '/settings'
@@ -108,6 +118,7 @@ export interface FileRouteTypes {
     | '/analytics'
     | '/detection'
     | '/history'
+    | '/login'
     | '/navigation'
     | '/payload'
     | '/settings'
@@ -118,6 +129,7 @@ export interface FileRouteTypes {
     | '/analytics'
     | '/detection'
     | '/history'
+    | '/login'
     | '/navigation'
     | '/payload'
     | '/settings'
@@ -129,6 +141,7 @@ export interface RootRouteChildren {
   AnalyticsRoute: typeof AnalyticsRoute
   DetectionRoute: typeof DetectionRoute
   HistoryRoute: typeof HistoryRoute
+  LoginRoute: typeof LoginRoute
   NavigationRoute: typeof NavigationRoute
   PayloadRoute: typeof PayloadRoute
   SettingsRoute: typeof SettingsRoute
@@ -171,6 +184,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/navigation': {
       id: '/navigation'
       path: '/navigation'
@@ -201,6 +221,7 @@ const rootRouteChildren: RootRouteChildren = {
   AnalyticsRoute: AnalyticsRoute,
   DetectionRoute: DetectionRoute,
   HistoryRoute: HistoryRoute,
+  LoginRoute: LoginRoute,
   NavigationRoute: NavigationRoute,
   PayloadRoute: PayloadRoute,
   SettingsRoute: SettingsRoute,

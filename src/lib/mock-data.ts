@@ -224,6 +224,17 @@ export const PAYLOADS: Payload[] = [
     lat: 23.0231,
     lng: 72.5729,
   },
+  {
+    id: "PL-03",
+    name: "RESCUE KIT #02",
+    type: "Blanket / Light / Signalling",
+    weightKg: 1.4,
+    status: "SAFE",
+    mechanism: "LOCKED",
+    target: "Unassigned",
+    lat: 23.0231,
+    lng: 72.5729,
+  },
 ];
 
 export const MISSION_HISTORY: MissionRecord[] = [

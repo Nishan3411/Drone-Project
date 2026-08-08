@@ -8,7 +8,16 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AlertItem, Detection, MissionState, Payload, Telemetry } from "./mission-types";
+import type {
+  AlertItem,
+  Detection,
+  MissionState,
+  Payload,
+  RescuePayloadKind,
+  RescueLocation,
+  Telemetry,
+  VerifiedRescueTarget,
+} from "./mission-types";
 import { runtimeConfig } from "@/config/runtime";
 import { calculateBatteryEstimate } from "@/domain/telemetry/battery-model";
 import { selectSelectedTarget } from "@/domain/mission/selectors";
@@ -19,6 +28,8 @@ import { connectMissionSocket } from "@/services/socket/mission-socket";
 import { resetDemoRandom } from "@/providers/mock/demo-random";
 import { payloadService } from "@/services/api/payload-service";
 import { commandService } from "@/services/api/command-service";
+import type { RescueDetection } from "@/features/rescue-detection/types";
+import { rescueSupplyService } from "@/services/api/rescue-supply-service";
 
 const resources = mockMissionResources;
 
@@ -66,6 +77,9 @@ const INITIAL_TELEMETRY: Telemetry = {
   lat: 23.0194,
   lng: 72.5668,
 };
+const UNAVAILABLE_TELEMETRY: Telemetry = Object.fromEntries(
+  Object.keys(INITIAL_TELEMETRY).map((key) => [key, 0]),
+) as unknown as Telemetry;
 
 interface MissionContextValue {
   sourceMode: "demo" | "live";
@@ -77,6 +91,8 @@ interface MissionContextValue {
   geofence: typeof resources.geofence;
   noFlyZone: typeof resources.noFlyZone;
   missionHistory: typeof resources.missionHistory;
+  rescueTimeline: { t: string; label: string; detail: string }[];
+  verifiedRescueTargets: VerifiedRescueTarget[];
   analytics: typeof resources.analytics;
   telemetry: Telemetry;
   missionState: MissionState;
@@ -88,6 +104,18 @@ interface MissionContextValue {
   alerts: AlertItem[];
   pushAlert: (a: Omit<AlertItem, "id" | "time" | "mission">) => void;
   acknowledgeAlert: (id: string) => void;
+  upsertRescueDetection: (detection: RescueDetection, location: RescueLocation) => void;
+  recordRescueDecision: (detection: RescueDetection, decision: string) => void;
+  confirmRescueTarget: (detection: RescueDetection, location: RescueLocation) => void;
+  createRescueSupplyMission: (
+    targetId: string,
+    payloadKind: RescuePayloadKind,
+    quantity: number,
+  ) => Promise<void>;
+  authorizeRescueDelivery: (targetId: string) => Promise<void>;
+  dispatchRescueDelivery: (targetId: string) => Promise<void>;
+  completeRescueDelivery: (targetId: string) => Promise<void>;
+  hydrateRescueWorkflow: () => Promise<void>;
   payloads: Payload[];
   authStageIndex: number;
   advanceAuth: () => void;
@@ -103,6 +131,47 @@ interface MissionContextValue {
   connections: ConnectionStatus;
 }
 
+const rescueSessionKey = "aegis:rescue-session:v1";
+
+export function normalizeRescueTarget(
+  target: Partial<VerifiedRescueTarget> & Pick<VerifiedRescueTarget, "id">,
+): VerifiedRescueTarget {
+  const simulated =
+    target.simulatedLocation ??
+    (target.locationSource ? target.locationSource === "simulated" : true);
+  return {
+    id: target.id,
+    detectionId: target.detectionId ?? target.id,
+    trackId: target.trackId ?? target.id,
+    confidence: Number(target.confidence ?? 0),
+    activity: target.activity ?? "no_track_available",
+    lat: Number(target.lat ?? 0),
+    lng: Number(target.lng ?? 0),
+    accuracyMeters: typeof target.accuracyMeters === "number" ? target.accuracyMeters : null,
+    locationTimestamp: target.locationTimestamp ?? new Date().toISOString(),
+    locationSource: target.locationSource ?? (simulated ? "simulated" : "device_gps"),
+    operatorConfirmed: target.operatorConfirmed ?? false,
+    simulatedLocation: simulated,
+    status: target.status ?? "VERIFIED",
+    ...(target.payloadKind ? { payloadKind: target.payloadKind } : {}),
+    ...(target.payloadId ? { payloadId: target.payloadId } : {}),
+    ...(target.supplyMissionId ? { supplyMissionId: target.supplyMissionId } : {}),
+    ...(target.commandId ? { commandId: target.commandId } : {}),
+    ...(target.payloadName ? { payloadName: target.payloadName } : {}),
+    ...(target.quantity != null ? { quantity: Number(target.quantity) } : {}),
+    ...(target.unitWeightKg != null ? { unitWeightKg: Number(target.unitWeightKg) } : {}),
+    ...(target.totalWeightKg != null ? { totalWeightKg: Number(target.totalWeightKg) } : {}),
+    ...(target.capacityKg != null ? { capacityKg: Number(target.capacityKg) } : {}),
+    ...(target.authorizedAt ? { authorizedAt: target.authorizedAt } : {}),
+    ...(target.authorizationExpiresAt
+      ? { authorizationExpiresAt: target.authorizationExpiresAt }
+      : {}),
+    ...(target.dispatchedAt ? { dispatchedAt: target.dispatchedAt } : {}),
+    ...(target.deliveredAt ? { deliveredAt: target.deliveredAt } : {}),
+    ...(target.failureReason ? { failureReason: target.failureReason } : {}),
+  };
+}
+
 const MissionContext = createContext<MissionContextValue | null>(null);
 
 function fmtClock(d: Date) {
@@ -110,24 +179,79 @@ function fmtClock(d: Date) {
 }
 
 export function MissionProvider({ children }: { children: ReactNode }) {
-  const [telemetry, setTelemetry] = useState<Telemetry>(INITIAL_TELEMETRY);
-  const [missionState, setMissionState] = useState<MissionState>("ACTIVE");
-  const [detections, setDetections] = useState<Detection[]>([...resources.initialDetections]);
+  const configuredDemo = runtimeConfig.defaultDataMode === "demo";
+  const [telemetry, setTelemetry] = useState<Telemetry>(
+    configuredDemo ? INITIAL_TELEMETRY : UNAVAILABLE_TELEMETRY,
+  );
+  const [missionState, setMissionState] = useState<MissionState>(
+    configuredDemo ? "ACTIVE" : "IDLE",
+  );
+  const [detections, setDetections] = useState<Detection[]>(
+    configuredDemo ? [...resources.initialDetections] : [],
+  );
   const [selectedTargetId, setSelectedTargetId] = useState("TGT-0842");
-  const [alerts, setAlerts] = useState<AlertItem[]>([...resources.initialAlerts]);
+  const [alerts, setAlerts] = useState<AlertItem[]>(
+    configuredDemo ? [...resources.initialAlerts] : [],
+  );
   const [payloads, setPayloads] = useState<Payload[]>([...resources.payloads]);
   const [authStageIndex, setAuthStageIndex] = useState(3);
-  const [demoMode, setDemoMode] = useState(runtimeConfig.defaultDataMode === "demo");
-  const [cloudConnected, setCloudConnected] = useState(true);
+  const [demoMode] = useState(configuredDemo);
+  const setDemoMode = useCallback((_value: boolean) => undefined, []);
+  const [cloudConnected, setCloudConnected] = useState(configuredDemo);
   const [socketConnected, setSocketConnected] = useState(false);
   const [utcTime, setUtcTime] = useState("--:--:--");
   const [progress, setProgress] = useState(0.42);
+  const [rescueTimeline, setRescueTimeline] = useState<
+    { t: string; label: string; detail: string }[]
+  >([]);
+  const [verifiedRescueTargets, setVerifiedRescueTargets] = useState<VerifiedRescueTarget[]>([]);
+  const rescueSessionReady = useRef(false);
   const alertSeq = useRef(2042);
   const demoSnapshot = useRef({
     telemetry: INITIAL_TELEMETRY,
     detections: [...resources.initialDetections],
     progress: 0.42,
   });
+
+  useEffect(() => {
+    if (!demoMode) {
+      sessionStorage.removeItem(rescueSessionKey);
+      rescueSessionReady.current = true;
+      return;
+    }
+    try {
+      const saved = sessionStorage.getItem(rescueSessionKey);
+      if (saved) {
+        const parsed = JSON.parse(saved) as {
+          alerts?: AlertItem[];
+          targets?: (Partial<VerifiedRescueTarget> & Pick<VerifiedRescueTarget, "id">)[];
+        };
+        if (parsed.alerts?.length)
+          setAlerts((current) => [
+            ...parsed.alerts!.filter(
+              (savedAlert) => !current.some((item) => item.id === savedAlert.id),
+            ),
+            ...current,
+          ]);
+        if (parsed.targets?.length)
+          setVerifiedRescueTargets(parsed.targets.map(normalizeRescueTarget));
+      }
+    } catch {
+      sessionStorage.removeItem(rescueSessionKey);
+    }
+    const readyTimer = window.setTimeout(() => {
+      rescueSessionReady.current = true;
+    }, 0);
+    return () => window.clearTimeout(readyTimer);
+  }, [demoMode]);
+
+  useEffect(() => {
+    if (!demoMode || !rescueSessionReady.current) return;
+    sessionStorage.setItem(
+      rescueSessionKey,
+      JSON.stringify({ alerts: alerts.slice(0, 60), targets: verifiedRescueTargets }),
+    );
+  }, [alerts, demoMode, verifiedRescueTargets]);
 
   const pushAlert = useCallback((a: Omit<AlertItem, "id" | "time" | "mission">) => {
     alertSeq.current += 1;
@@ -181,6 +305,12 @@ export function MissionProvider({ children }: { children: ReactNode }) {
           ...current,
           ...Object.fromEntries(Object.entries(event).filter(([key]) => key in current)),
         })),
+      onSupplyMission: () => {
+        void rescueSupplyService
+          .list(resources.mission.id)
+          .then((targets) => setVerifiedRescueTargets(targets.map(normalizeRescueTarget)))
+          .catch(() => undefined);
+      },
     });
   }, [demoMode]);
 
@@ -188,6 +318,263 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     setAlerts((prev) =>
       prev.map((a) => (a.id === id ? { ...a, status: "ACKNOWLEDGED" as const } : a)),
     );
+  }, []);
+
+  const upsertRescueDetection = useCallback(
+    (detection: RescueDetection, location: RescueLocation) => {
+      const mapped: Detection = {
+        id: detection.trackId,
+        label: detection.objectType === "person" ? "Human" : "Animal",
+        confidence: detection.confidence * 100,
+        status: "TRACKING",
+        priority: detection.objectType === "person" ? "HIGH" : "MEDIUM",
+        firstSeen: detection.timestamp,
+        lastSeen: detection.timestamp,
+        trackedSec: 0,
+        lat: location.lat,
+        lng: location.lng,
+        box: { x: 0, y: 0, w: 0, h: 0 },
+        history: [{ t: detection.timestamp.slice(11, 19), confidence: detection.confidence * 100 }],
+      };
+      setDetections((current) => {
+        const prior = current.find((item) => item.id === mapped.id);
+        if (!prior) return [mapped, ...current];
+        return current.map((item) =>
+          item.id === mapped.id
+            ? {
+                ...item,
+                confidence: mapped.confidence,
+                lastSeen: mapped.lastSeen,
+                lat: mapped.lat,
+                lng: mapped.lng,
+                history: [...item.history, ...mapped.history].slice(-20),
+              }
+            : item,
+        );
+      });
+    },
+    [],
+  );
+
+  const recordRescueDecision = useCallback((detection: RescueDetection, decision: string) => {
+    const label = decision.replaceAll("_", " ").toUpperCase();
+    setRescueTimeline((events) => [
+      ...events,
+      {
+        t: detection.timestamp.slice(11, 19),
+        label: `RESCUE DETECTION - ${label}`,
+        detail: `${detection.trackId}, ${(detection.confidence * 100).toFixed(1)}% confidence, ${detection.activity.replaceAll("_", " ")}.`,
+      },
+    ]);
+  }, []);
+
+  const confirmRescueTarget = useCallback(
+    (detection: RescueDetection, location: RescueLocation) => {
+      const targetId = `RESCUE-${detection.trackId.replace(/\D/g, "") || "01"}`;
+      const target: VerifiedRescueTarget = {
+        id: targetId,
+        detectionId: detection.detectionId,
+        trackId: detection.trackId,
+        confidence: detection.confidence * 100,
+        activity: detection.activity,
+        lat: location.lat,
+        lng: location.lng,
+        accuracyMeters: location.accuracyMeters,
+        locationTimestamp: location.timestamp,
+        locationSource: location.source,
+        operatorConfirmed: location.operatorConfirmed,
+        simulatedLocation: location.source === "simulated",
+        status: "VERIFIED",
+      };
+      setVerifiedRescueTargets((current) => {
+        const existing = current.some((item) => item.id === target.id);
+        return existing
+          ? current.map((item) => (item.id === target.id ? { ...item, ...target } : item))
+          : [target, ...current];
+      });
+      pushAlert({
+        severity: "CRITICAL",
+        title: "RESCUE ALERT - OPERATOR VERIFIED",
+        message: `Person detected and operator verified. Confidence ${target.confidence.toFixed(1)}%. ${location.source === "simulated" ? "SIMULATED LOCATION." : `DEVICE LOCATION (±${Math.round(location.accuracyMeters ?? 0)} m).`}`,
+        category: "Detection",
+        coords: `${location.lat.toFixed(4)} N, ${location.lng.toFixed(4)} E`,
+        status: "ACTIVE",
+        rescueTargetId: target.id,
+      });
+    },
+    [pushAlert],
+  );
+
+  const createRescueSupplyMission = useCallback(
+    async (targetId: string, payloadKind: RescuePayloadKind, quantity: number) => {
+      const target = verifiedRescueTargets.find((item) => item.id === targetId);
+      if (!target) throw new Error("Verified rescue target not found");
+      const payloadByKind: Record<RescuePayloadKind, string> = {
+        medicine: "PL-01",
+        food: "PL-02",
+        rescue_kit: "PL-03",
+      };
+      const payloadId = payloadByKind[payloadKind];
+      const created = await rescueSupplyService.create({
+        missionId: resources.mission.id,
+        detectionId: target.detectionId,
+        targetId,
+        payloadId,
+        payloadKind,
+        quantity,
+        confidence: target.confidence,
+        location: {
+          lat: target.lat,
+          lng: target.lng,
+          accuracyMeters: target.accuracyMeters,
+          timestamp: target.locationTimestamp,
+          source: target.locationSource,
+          operatorConfirmed: target.operatorConfirmed,
+        },
+      });
+      setVerifiedRescueTargets((current) =>
+        current.map((item) =>
+          item.id === targetId
+            ? {
+                ...item,
+                payloadKind,
+                payloadId,
+                quantity,
+                supplyMissionId: created.id,
+                status: "PENDING",
+              }
+            : item,
+        ),
+      );
+      setRescueTimeline((events) => [
+        ...events,
+        {
+          t: fmtClock(new Date()),
+          label: "SUPPLY MISSION CREATED",
+          detail: `${quantity} × ${payloadKind.replaceAll("_", " ")} assigned to ${targetId} at a ${target.simulatedLocation ? "simulated" : "device-captured"} location.`,
+        },
+      ]);
+    },
+    [verifiedRescueTargets],
+  );
+
+  const authorizeRescueDelivery = useCallback(
+    async (targetId: string) => {
+      const target = verifiedRescueTargets.find((item) => item.id === targetId);
+      if (!target?.payloadId || !target.supplyMissionId)
+        throw new Error("Create the supply mission before authorization");
+      const authorization = await rescueSupplyService.authorize(target.supplyMissionId);
+      setVerifiedRescueTargets((current) =>
+        current.map((item) =>
+          item.id === targetId ? { ...item, ...authorization, status: "AUTHORIZED" } : item,
+        ),
+      );
+      setRescueTimeline((events) => [
+        ...events,
+        {
+          t: fmtClock(new Date()),
+          label: "SUPPLY MISSION AUTHORIZED",
+          detail: `${target.payloadKind?.replaceAll("_", " ")} mission authorized for ${targetId}.`,
+        },
+      ]);
+    },
+    [verifiedRescueTargets],
+  );
+
+  const dispatchRescueDelivery = useCallback(
+    async (targetId: string) => {
+      const target = verifiedRescueTargets.find((item) => item.id === targetId);
+      if (!target?.supplyMissionId) throw new Error("Supply mission not found");
+      const dispatched = await rescueSupplyService.dispatch(target.supplyMissionId);
+      setVerifiedRescueTargets((current) =>
+        current.map((item) =>
+          item.id === targetId ? { ...item, ...dispatched, status: "DISPATCHED" } : item,
+        ),
+      );
+      setRescueTimeline((events) => [
+        ...events,
+        {
+          t: fmtClock(new Date()),
+          label: "SIMULATED SUPPLY DISPATCHED",
+          detail: `Supply mission dispatched to ${targetId}.`,
+        },
+      ]);
+    },
+    [verifiedRescueTargets],
+  );
+
+  const completeRescueDelivery = useCallback(
+    async (targetId: string) => {
+      const target = verifiedRescueTargets.find((item) => item.id === targetId);
+      if (!target?.supplyMissionId) throw new Error("Supply mission not found");
+      const delivered = await rescueSupplyService.complete(
+        target.supplyMissionId,
+        target.commandId,
+      );
+      setVerifiedRescueTargets((current) =>
+        current.map((item) =>
+          item.id === targetId ? { ...item, ...delivered, status: "DELIVERED" } : item,
+        ),
+      );
+      setRescueTimeline((events) => [
+        ...events,
+        {
+          t: fmtClock(new Date()),
+          label: "SIMULATED SUPPLY DELIVERY CONFIRMED",
+          detail: `${target.payloadKind?.replaceAll("_", " ")} delivered to ${targetId}.`,
+        },
+      ]);
+      pushAlert({
+        severity: "INFO",
+        title: "SIMULATED SUPPLY DELIVERY CONFIRMED",
+        message: `Delivery completed for ${targetId}.`,
+        category: "Payload",
+        coords: `${target.lat.toFixed(4)} N, ${target.lng.toFixed(4)} E`,
+        status: "RESOLVED",
+        rescueTargetId: targetId,
+      });
+    },
+    [pushAlert, verifiedRescueTargets],
+  );
+
+  const hydrateRescueWorkflow = useCallback(async () => {
+    const targets = (await rescueSupplyService.list(resources.mission.id)).map(
+      normalizeRescueTarget,
+    );
+    setVerifiedRescueTargets((current) =>
+      targets.map((remote) => {
+        const local = current.find((item) => item.id === remote.id);
+        if (!local || !remote.simulatedLocation || local.simulatedLocation) return remote;
+        return {
+          ...remote,
+          lat: local.lat,
+          lng: local.lng,
+          accuracyMeters: local.accuracyMeters,
+          locationTimestamp: local.locationTimestamp,
+          locationSource: local.locationSource,
+          operatorConfirmed: local.operatorConfirmed,
+          simulatedLocation: local.simulatedLocation,
+        };
+      }),
+    );
+    setAlerts((current) => {
+      const existingTargetIds = new Set(current.map((alert) => alert.rescueTargetId));
+      const restored: AlertItem[] = targets
+        .filter((target) => !existingTargetIds.has(target.id))
+        .map((target, index) => ({
+          id: `ALR-RESCUE-${index + 1}`,
+          time: fmtClock(new Date()),
+          severity: "CRITICAL",
+          title: "RESCUE ALERT - OPERATOR VERIFIED",
+          message: `Person detected and operator verified. Confidence ${target.confidence.toFixed(1)}%. ${target.simulatedLocation ? "SIMULATED LOCATION." : `${target.locationSource.replaceAll("_", " ").toUpperCase()} LOCATION.`}`,
+          category: "Detection",
+          mission: resources.mission.id,
+          coords: `${target.lat.toFixed(4)} N, ${target.lng.toFixed(4)} E`,
+          status: target.status === "DELIVERED" ? "RESOLVED" : "ACTIVE",
+          rescueTargetId: target.id,
+        }));
+      return [...restored, ...current];
+    });
   }, []);
 
   const advanceAuth = useCallback(() => setAuthStageIndex((i) => Math.min(i + 1, 5)), []);
@@ -278,6 +665,8 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     geofence: resources.geofence,
     noFlyZone: resources.noFlyZone,
     missionHistory: resources.missionHistory,
+    rescueTimeline,
+    verifiedRescueTargets,
     analytics: resources.analytics,
     telemetry,
     missionState,
@@ -289,6 +678,14 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     alerts,
     pushAlert,
     acknowledgeAlert,
+    upsertRescueDetection,
+    recordRescueDecision,
+    confirmRescueTarget,
+    createRescueSupplyMission,
+    authorizeRescueDelivery,
+    dispatchRescueDelivery,
+    completeRescueDelivery,
+    hydrateRescueWorkflow,
     payloads,
     authStageIndex,
     advanceAuth,

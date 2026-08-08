@@ -14,6 +14,7 @@ import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
 import { useMission } from "@/lib/mission-store";
 import { cn } from "@/lib/utils";
 import type { ObjectClass } from "@/lib/mission-types";
+import { RescueDetectionStudio } from "@/features/rescue-detection/rescue-detection-studio";
 
 export const Route = createFileRoute("/detection")({
   head: () => ({
@@ -34,7 +35,7 @@ export const Route = createFileRoute("/detection")({
   component: DetectionPage,
 });
 
-const FILTERS: ("All" | ObjectClass)[] = ["All", "Human", "Vehicle", "Fire", "Unknown"];
+const FILTERS: ("All" | ObjectClass)[] = ["All", "Human", "Animal", "Vehicle", "Fire", "Unknown"];
 
 function DetectionPage() {
   const { detections, selectedTargetId, selectTarget, selectedTarget } = useMission();
@@ -44,11 +45,13 @@ function DetectionPage() {
   return (
     <div className="space-y-3">
       <div>
-        <h1 className="font-display text-[28px] font-bold leading-tight">Live Detection</h1>
+        <h1 className="font-display text-[28px] font-bold leading-tight">Rescue Detection</h1>
         <p className="text-[12px] text-muted-foreground">
-          Onboard edge inference · YOLO-class detector at 30 FPS · 640×640 tiles
+          Person and animal presence detection with mandatory operator verification
         </p>
       </div>
+
+      <RescueDetectionStudio />
 
       <div className="grid gap-3 xl:grid-cols-[2fr_1fr]">
         <LiveDroneFeed className="h-[560px]" />

@@ -1,5 +1,7 @@
 import type { Server } from "socket.io";
 import { demoStore } from "../store/demo-store";
+import { env } from "../config/env";
+import { repositories } from "../repositories";
 
 let sequence = 0;
 const emittedCommands = new Set<string>();
@@ -7,15 +9,33 @@ const emittedCommands = new Set<string>();
 export function registerMissionSocket(io: Server) {
   io.on("connection", (socket) => {
     socket.emit("connection:status", { status: "CONNECTED", serverTime: new Date().toISOString() });
-    socket.on("mission:join", (missionId: string) => {
-      if (!demoStore.missions.some((mission) => mission.id === missionId)) return;
+    socket.on("mission:join", async (missionId: string) => {
+      const actor = socket.data.actor as { id: string; role: string } | undefined;
+      if (!actor) return socket.emit("mission:denied", { code: "AUTHENTICATION_REQUIRED" });
+      const mission =
+        env.DATA_MODE === "demo"
+          ? demoStore.missions.find((item) => item.id === missionId)
+          : await repositories.missions.get(missionId);
+      if (!mission) {
+        socket.emit("mission:denied", { code: "MISSION_ACCESS_DENIED" });
+        return;
+      }
+      if (
+        env.DATA_MODE === "live" &&
+        !(await repositories.missions.userCanAccess(missionId, actor.id, actor.role))
+      ) {
+        socket.emit("mission:denied", { code: "MISSION_ACCESS_DENIED" });
+        return;
+      }
       void socket.join(`mission:${missionId}`);
       socket.emit("mission:snapshot", {
         sequence,
-        mission: demoStore.missions.find((mission) => mission.id === missionId),
+        mission,
       });
     });
   });
+
+  if (env.DATA_MODE !== "demo") return;
 
   const timer = setInterval(() => {
     const mission = demoStore.missions[0];

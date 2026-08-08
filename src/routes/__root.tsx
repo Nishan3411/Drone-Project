@@ -6,6 +6,8 @@ import {
   useRouter,
   HeadContent,
   Scripts,
+  Navigate,
+  useRouterState,
 } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -15,6 +17,7 @@ import { MissionProvider } from "@/lib/mission-store";
 import { AppSidebar } from "@/components/aegis/app-sidebar";
 import { TopCommandBar } from "@/components/aegis/top-command-bar";
 import { DemoModeBar } from "@/components/aegis/demo-mode-bar";
+import { AuthProvider, useAuth } from "@/lib/auth-context";
 
 function NotFoundComponent() {
   return (
@@ -123,6 +126,25 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <AuthGate />
+      </AuthProvider>
+    </QueryClientProvider>
+  );
+}
+
+function AuthGate() {
+  const { authenticated } = useAuth();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  if (!authenticated && pathname !== "/login") return <Navigate to="/login" />;
+  if (authenticated && pathname === "/login") return <Navigate to="/" />;
+  if (pathname === "/login") return <Outlet />;
+  return <AuthenticatedConsole />;
+}
+
+function AuthenticatedConsole() {
   const [collapsed, setCollapsed] = useState(false);
 
   const toggleFullscreen = () => {
@@ -132,20 +154,18 @@ function RootComponent() {
   };
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <MissionProvider>
-        <div className="flex h-screen w-full overflow-hidden bg-background">
-          <AppSidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <TopCommandBar onFullscreen={toggleFullscreen} />
-            <main className="min-h-0 flex-1 overflow-y-auto p-4">
-              {/* Required: nested routes render here. */}
-              <Outlet />
-            </main>
-            <DemoModeBar />
-          </div>
+    <MissionProvider>
+      <div className="flex h-screen w-full overflow-hidden bg-background">
+        <AppSidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <TopCommandBar onFullscreen={toggleFullscreen} />
+          <main className="min-h-0 flex-1 overflow-y-auto p-4">
+            {/* Required: nested routes render here. */}
+            <Outlet />
+          </main>
+          <DemoModeBar />
         </div>
-      </MissionProvider>
-    </QueryClientProvider>
+      </div>
+    </MissionProvider>
   );
 }

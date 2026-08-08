@@ -3,10 +3,17 @@ import { hash } from "bcryptjs";
 import { db } from "./mysql";
 
 const passwordHash = await hash("AegisDemo!2026", 12);
-await db.execute(
-  "INSERT INTO users (id,email,password_hash,display_name,role) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE display_name=VALUES(display_name)",
-  ["OPS-114", "commander@aegis.local", passwordHash, "Cpt. R. Deshmukh", "commander"],
-);
+for (const user of [
+  ["OBS-101", "observer@aegis.local", "Anita Observer", "observer"],
+  ["OPS-114", "operator@aegis.local", "Rahul Operator", "operator"],
+  ["CMD-201", "commander@aegis.local", "Cpt. R. Deshmukh", "commander"],
+  ["ADM-001", "admin@aegis.local", "System Administrator", "admin"],
+] as const) {
+  await db.execute(
+    "INSERT INTO users (id,email,password_hash,display_name,role,status) VALUES (?,?,?,?,?,'ACTIVE') ON DUPLICATE KEY UPDATE display_name=VALUES(display_name),role=VALUES(role),status='ACTIVE'",
+    [user[0], user[1], passwordHash, user[2], user[3]],
+  );
+}
 await db.execute(
   "INSERT INTO drones (id,name,model,firmware,status) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status)",
   ["AEGIS-D01", "Aegis One", "SIH Prototype", "AEGIS-FC 4.2.1", "CONNECTED"],
@@ -16,16 +23,30 @@ await db.execute(
   [
     "AG-2026-042",
     "AEGIS-D01",
-    "OPS-114",
+    "CMD-201",
     "Medical Delivery Sortie",
     "Emergency Medical Delivery",
     "Ahmedabad Sector 07",
     "ACTIVE",
   ],
 );
+for (const userId of ["OBS-101", "OPS-114", "CMD-201", "ADM-001"]) {
+  await db.execute("INSERT IGNORE INTO mission_members (mission_id,user_id) VALUES (?,?)", [
+    "AG-2026-042",
+    userId,
+  ]);
+}
 await db.execute(
   "INSERT INTO payloads (id,name,type,weight_kg,reusable) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name)",
   ["PL-01", "MEDICAL KIT #01", "Trauma / Emergency", 1.8, false],
+);
+await db.execute(
+  "INSERT INTO payloads (id,name,type,weight_kg,reusable) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name)",
+  ["PL-02", "FOOD & HYDRATION POD #04", "Food / Water / Electrolyte", 0.9, false],
+);
+await db.execute(
+  "INSERT INTO payloads (id,name,type,weight_kg,reusable) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name)",
+  ["PL-03", "RESCUE KIT #02", "Blanket / Light / Signalling", 1.4, false],
 );
 await db.execute(
   "INSERT IGNORE INTO mission_events (mission_id,actor_id,event_type,payload) VALUES (?,?,?,?)",

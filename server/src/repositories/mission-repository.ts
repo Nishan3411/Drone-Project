@@ -68,4 +68,67 @@ export class MySqlMissionRepository implements MissionRepository {
       [missionId, actorId ?? null, eventType, JSON.stringify(payload)],
     );
   }
+  async listEvents(missionId: string) {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      "SELECT id,event_type AS type,payload,actor_id AS actorId,occurred_at AS occurredAt FROM mission_events WHERE mission_id=? ORDER BY occurred_at DESC",
+      [missionId],
+    );
+    return rows;
+  }
+  async analytics(missionId: string) {
+    const [[events], [detections], [alerts]] = await Promise.all([
+      this.pool.execute<RowDataPacket[]>(
+        "SELECT COUNT(*) AS count FROM mission_events WHERE mission_id=?",
+        [missionId],
+      ),
+      this.pool.execute<RowDataPacket[]>(
+        "SELECT COUNT(*) AS count FROM detections WHERE mission_id=?",
+        [missionId],
+      ),
+      this.pool.execute<RowDataPacket[]>(
+        "SELECT COUNT(*) AS count FROM alerts WHERE mission_id=?",
+        [missionId],
+      ),
+    ]);
+    return {
+      missionId,
+      eventCount: Number(events[0]?.count ?? 0),
+      detectionCount: Number(detections[0]?.count ?? 0),
+      alertCount: Number(alerts[0]?.count ?? 0),
+    };
+  }
+  async userCanAccess(missionId: string, userId: string, role: string) {
+    if (role === "admin") return true;
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      "SELECT 1 FROM mission_members WHERE mission_id=? AND user_id=? LIMIT 1",
+      [missionId, userId],
+    );
+    return rows.length === 1;
+  }
+  async listAccessible(userId: string, role: string) {
+    if (role === "admin") return this.list();
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT m.id,m.name,m.type,m.status,m.progress,m.operation_area AS operationArea,
+              m.commander_id AS commanderId,m.drone_id AS droneId,m.started_at AS startedAt
+       FROM missions m INNER JOIN mission_members mm ON mm.mission_id=m.id
+       WHERE mm.user_id=? ORDER BY m.started_at DESC`,
+      [userId],
+    );
+    return rows;
+  }
+  async listDrones() {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      "SELECT id,name,model,firmware,status FROM drones ORDER BY id",
+    );
+    return rows;
+  }
+  async listWaypoints(missionId: string) {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT id,mission_id AS missionId,sequence_no AS sequence,name,kind,
+              latitude AS lat,longitude AS lng,altitude_m AS altitude,status
+       FROM waypoints WHERE mission_id=? ORDER BY sequence_no`,
+      [missionId],
+    );
+    return rows;
+  }
 }

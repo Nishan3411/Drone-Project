@@ -10,11 +10,27 @@ import { apiRouter } from "./routes/api";
 
 export function createApp() {
   const app = express();
+  const allowedOrigins = new Set([
+    env.CLIENT_URL,
+    ...(env.NODE_ENV === "development" ? ["http://localhost:8080", "http://127.0.0.1:8080"] : []),
+  ]);
   app.disable("x-powered-by");
   app.use(helmet({ crossOriginResourcePolicy: false }));
-  app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin || allowedOrigins.has(origin)) callback(null, true);
+        else callback(new Error("Origin is not allowed"));
+      },
+      credentials: true,
+    }),
+  );
   app.use(express.json({ limit: "1mb" }));
   app.use(pinoHttp());
+  app.use(
+    "/api/auth/login",
+    rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false }),
+  );
   app.use(
     "/api",
     rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: true, legacyHeaders: false }),

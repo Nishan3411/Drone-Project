@@ -63,6 +63,14 @@ export function TopCommandBar({ onFullscreen }: { onFullscreen: () => void }) {
             Demo Mode — Simulated Data
           </StatusBadge>
         )}
+        {!demoMode && (
+          <StatusBadge
+            tone={connections.drone === "CONNECTED" ? "success" : "warning"}
+            className="hidden sm:inline-flex"
+          >
+            {connections.drone === "CONNECTED" ? "LIVE MODE" : "LIVE TELEMETRY UNAVAILABLE"}
+          </StatusBadge>
+        )}
       </div>
 
       <div className="ml-auto flex items-center">

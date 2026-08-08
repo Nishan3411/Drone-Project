@@ -1,21 +1,18 @@
 import type { NextFunction, Request, Response } from "express";
-import jwt from "jsonwebtoken";
-import { env } from "../config/env";
 import type { Role } from "../store/demo-store";
+import { verifyAccessToken } from "../services/auth-session";
+import { env } from "../config/env";
+import { repositories } from "../repositories";
 
-export function authenticate(req: Request, res: Response, next: NextFunction) {
+export async function authenticate(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
-  if (env.DATA_MODE === "demo" && !header) {
-    req.actor = { id: "OPS-114", role: "commander" };
-    next();
-    return;
-  }
   if (!header?.startsWith("Bearer ")) {
     res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Bearer token required" } });
     return;
   }
   try {
-    req.actor = jwt.verify(header.slice(7), env.JWT_SECRET) as { id: string; role: Role };
+    const claims = await verifyAccessToken(header.slice(7));
+    req.actor = { id: claims.id, role: claims.role, sid: claims.sid };
     next();
   } catch {
     res
@@ -29,6 +26,23 @@ export function requireRole(...allowed: Role[]) {
     if (!req.actor || !allowed.includes(req.actor.role)) {
       res.status(403).json({ error: { code: "FORBIDDEN", message: "Insufficient permission" } });
       return;
+    }
+    next();
+  };
+}
+
+export function requireMissionAccess(paramName = "id") {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    if (env.DATA_MODE === "demo" || req.actor?.role === "admin") return next();
+    const missionId = String(req.params[paramName] ?? "");
+    if (
+      !req.actor ||
+      !missionId ||
+      !(await repositories.missions.userCanAccess(missionId, req.actor.id, req.actor.role))
+    ) {
+      return res.status(403).json({
+        error: { code: "MISSION_ACCESS_DENIED", message: "Mission access is not assigned" },
+      });
     }
     next();
   };

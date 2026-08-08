@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMission } from "@/lib/mission-store";
-import { pathFrom, polygonFrom, project } from "@/lib/geo";
+import { MAP_BOUNDS, pathFrom, polygonFrom, project } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { Crosshair, Layers, Locate, Minus, Plus, Route } from "lucide-react";
 import { StatusBadge } from "./primitives";
@@ -22,21 +22,49 @@ export function MissionMap({
   showHeader?: boolean | undefined;
   replayPath?: [number, number][] | undefined;
 }) {
-  const { telemetry, missionState, waypoints, geofence, noFlyZone, home } = useMission();
+  const { telemetry, missionState, waypoints, geofence, noFlyZone, home, verifiedRescueTargets } =
+    useMission();
   const [zoom, setZoom] = useState(1);
   const [showRoute, setShowRoute] = useState(true);
   const [showZones, setShowZones] = useState(true);
+  const [centerMode, setCenterMode] = useState<"mission" | "rescue">("mission");
+  const rescueFocus = verifiedRescueTargets.find((target) => !target.simulatedLocation);
+  const bounds = useMemo(() => {
+    if (centerMode !== "rescue" || !rescueFocus) return MAP_BOUNDS;
+    const halfSpanMeters = Math.max(250, (rescueFocus.accuracyMeters ?? 50) * 3);
+    const latDelta = halfSpanMeters / 111_320;
+    const lngDelta = halfSpanMeters / (111_320 * Math.cos((rescueFocus.lat * Math.PI) / 180));
+    return {
+      minLat: rescueFocus.lat - latDelta,
+      maxLat: rescueFocus.lat + latDelta,
+      minLng: rescueFocus.lng - lngDelta,
+      maxLng: rescueFocus.lng + lngDelta,
+    };
+  }, [centerMode, rescueFocus]);
 
-  const drone = project(telemetry.lat, telemetry.lng);
+  const drone = project(telemetry.lat, telemetry.lng, bounds);
   const completed = useMemo(
-    () => pathFrom(waypoints.slice(0, 3).map((w) => ({ lat: w.lat, lng: w.lng }))),
-    [waypoints],
+    () =>
+      pathFrom(
+        waypoints.slice(0, 3).map((w) => ({ lat: w.lat, lng: w.lng })),
+        bounds,
+      ),
+    [bounds, waypoints],
   );
   const projected = useMemo(
-    () => pathFrom(waypoints.slice(2).map((w) => ({ lat: w.lat, lng: w.lng }))),
-    [waypoints],
+    () =>
+      pathFrom(
+        waypoints.slice(2).map((w) => ({ lat: w.lat, lng: w.lng })),
+        bounds,
+      ),
+    [bounds, waypoints],
   );
-  const replay = replayPath ? pathFrom(replayPath.map(([lat, lng]) => ({ lat, lng }))) : null;
+  const replay = replayPath
+    ? pathFrom(
+        replayPath.map(([lat, lng]) => ({ lat, lng })),
+        bounds,
+      )
+    : null;
 
   return (
     <div className={cn("panel relative overflow-hidden", className)}>
@@ -68,7 +96,7 @@ export function MissionMap({
           {showZones && (
             <>
               <polygon
-                points={polygonFrom(geofence)}
+                points={polygonFrom(geofence, bounds)}
                 fill="color-mix(in oklab, var(--primary) 5%, transparent)"
                 stroke="var(--primary)"
                 strokeWidth="0.25"
@@ -76,7 +104,7 @@ export function MissionMap({
                 vectorEffect="non-scaling-stroke"
               />
               <polygon
-                points={polygonFrom(noFlyZone)}
+                points={polygonFrom(noFlyZone, bounds)}
                 fill="color-mix(in oklab, var(--destructive) 12%, transparent)"
                 stroke="var(--destructive)"
                 strokeWidth="0.3"
@@ -130,7 +158,7 @@ export function MissionMap({
         {waypoints
           .filter((w) => w.kind !== "RETURN")
           .map((w) => {
-            const p = project(w.lat, w.lng);
+            const p = project(w.lat, w.lng, bounds);
             return (
               <div
                 key={w.id}
@@ -150,6 +178,77 @@ export function MissionMap({
               </div>
             );
           })}
+
+        {verifiedRescueTargets.map((target) => {
+          const position = project(target.lat, target.lng, bounds);
+          const locationLabel = target.locationSource.replaceAll("_", " ").toUpperCase();
+          const markerColor =
+            target.locationSource === "device_gps"
+              ? "var(--success)"
+              : target.locationSource === "operator_selected"
+                ? "var(--primary)"
+                : "var(--warning)";
+          const accuracyDiameter =
+            target.accuracyMeters === null
+              ? 0
+              : Math.min(
+                  40,
+                  (target.accuracyMeters / Math.max(250, target.accuracyMeters * 3)) * 100,
+                );
+          return (
+            <div
+              key={target.id}
+              className="absolute z-[6] -translate-x-1/2 -translate-y-1/2"
+              style={{ left: `${position.x}%`, top: `${position.y}%` }}
+              title={`${target.id} - ${target.status} - ${locationLabel}`}
+            >
+              {accuracyDiameter > 0 && (
+                <div
+                  className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-primary/60 bg-primary/10"
+                  style={{
+                    width: `${accuracyDiameter}vw`,
+                    height: `${accuracyDiameter}vw`,
+                    maxWidth: 180,
+                    maxHeight: 180,
+                  }}
+                  title={`Accuracy radius ±${Math.round(target.accuracyMeters!)} metres`}
+                />
+              )}
+              <div
+                className="absolute -inset-3 animate-ping rounded-full border opacity-70"
+                style={{ borderColor: markerColor }}
+              />
+              <div
+                className="relative grid size-5 place-items-center rounded-full border-2 bg-background text-[9px] font-black"
+                style={{
+                  borderColor: markerColor,
+                  color: markerColor,
+                  boxShadow: `0 0 18px ${markerColor}`,
+                }}
+              >
+                !
+              </div>
+              <div
+                className="absolute left-7 top-1/2 min-w-max -translate-y-1/2 rounded-sm border bg-background/90 px-2 py-1 backdrop-blur-sm"
+                style={{ borderColor: markerColor }}
+              >
+                <div className="num text-[10px] font-bold" style={{ color: markerColor }}>
+                  {target.id}
+                </div>
+                <div className="text-[9px] uppercase text-foreground">{target.status}</div>
+                <div className="text-[8px] font-semibold text-warning">
+                  {locationLabel}
+                  {target.accuracyMeters !== null
+                    ? ` · ±${Math.round(target.accuracyMeters)} m`
+                    : ""}
+                </div>
+                <div className="text-[8px] text-muted-foreground">
+                  {target.lat.toFixed(7)}, {target.lng.toFixed(7)}
+                </div>
+              </div>
+            </div>
+          );
+        })}
 
         {/* drone */}
         <div
@@ -173,7 +272,7 @@ export function MissionMap({
 
         {/* home marker */}
         {(() => {
-          const p = project(home.lat, home.lng);
+          const p = project(home.lat, home.lng, bounds);
           return (
             <div
               className="absolute -translate-x-1/2 -translate-y-1/2 text-success"
@@ -193,6 +292,19 @@ export function MissionMap({
           { icon: Plus, label: "Zoom in", act: () => setZoom((z) => Math.min(z + 0.25, 2.5)) },
           { icon: Minus, label: "Zoom out", act: () => setZoom((z) => Math.max(z - 0.25, 1)) },
           { icon: Crosshair, label: "Center on drone", act: () => setZoom(1) },
+          ...(rescueFocus
+            ? [
+                {
+                  icon: Locate,
+                  label:
+                    centerMode === "rescue" ? "Show mission area" : "Center on rescue location",
+                  act: () => {
+                    setCenterMode((mode) => (mode === "rescue" ? "mission" : "rescue"));
+                    setZoom(1);
+                  },
+                },
+              ]
+            : []),
           { icon: Route, label: "Toggle route", act: () => setShowRoute((v) => !v) },
           { icon: Layers, label: "Toggle zones", act: () => setShowZones((v) => !v) },
         ].map(({ icon: Icon, label, act }) => (
@@ -217,6 +329,7 @@ export function MissionMap({
           ["Target / drop", "var(--warning)"],
           ["Geofence", "var(--primary)"],
           ["No-fly zone", "var(--destructive)"],
+          ["Verified rescue target", "var(--destructive)"],
         ].map(([label, color]) => (
           <div key={label} className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
             <span className="h-px w-4" style={{ background: color }} />

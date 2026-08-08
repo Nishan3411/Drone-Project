@@ -44,8 +44,9 @@ const KIND_ICON = {
 } as const;
 
 function NavigationPage() {
-  const { telemetry, waypoints } = useMission();
+  const { telemetry, waypoints, verifiedRescueTargets } = useMission();
   const current = selectCurrentWaypoint(waypoints);
+  const rescueLocation = verifiedRescueTargets.find((target) => !target.simulatedLocation);
 
   const tool =
     "flex items-center gap-2 rounded-sm border border-border bg-elevated/50 px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary";
@@ -55,7 +56,9 @@ function NavigationPage() {
       <div>
         <h1 className="font-display text-[28px] font-bold leading-tight">Map & Navigation</h1>
         <p className="text-[12px] text-muted-foreground">
-          Mission planning and airspace management · Ahmedabad Sector 07
+          {rescueLocation
+            ? `Centered rescue location available · ${rescueLocation.lat.toFixed(7)}, ${rescueLocation.lng.toFixed(7)}`
+            : "Mission planning and airspace management · Ahmedabad Sector 07 demo area"}
         </p>
       </div>
 
@@ -109,6 +112,41 @@ function NavigationPage() {
         <MissionMap className="h-[620px]" />
 
         <div className="grid gap-3 content-start">
+          {rescueLocation && (
+            <Panel title="RESCUE LOCATION" eyebrow="Device coordinates" bodyClassName="p-4">
+              <DataRow
+                label="Coordinates"
+                value={`${rescueLocation.lat.toFixed(7)}, ${rescueLocation.lng.toFixed(7)}`}
+                tone="primary"
+              />
+              <DataRow
+                label="Accuracy"
+                value={
+                  rescueLocation.accuracyMeters === null
+                    ? "Unknown"
+                    : `±${Math.round(rescueLocation.accuracyMeters)} m`
+                }
+                tone={
+                  rescueLocation.accuracyMeters !== null && rescueLocation.accuracyMeters <= 100
+                    ? "success"
+                    : "warning"
+                }
+              />
+              <DataRow
+                label="Operator confirmation"
+                value={rescueLocation.operatorConfirmed ? "CONFIRMED" : "REQUIRED"}
+                tone={rescueLocation.operatorConfirmed ? "success" : "warning"}
+              />
+              <a
+                href={`https://www.google.com/maps?q=${rescueLocation.lat},${rescueLocation.lng}`}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-[11px] font-semibold text-primary underline"
+              >
+                Open in Google Maps
+              </a>
+            </Panel>
+          )}
           <Panel title="CURRENT LEG" eyebrow="Navigation" bodyClassName="p-4">
             <DataRow label="Current waypoint" value={current?.id ?? "—"} tone="primary" />
             <DataRow label="Distance to next" value="412 m" />

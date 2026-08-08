@@ -15,6 +15,7 @@ export function connectMissionSocket(
   handlers: {
     onTelemetry: (event: TelemetryEvent) => void;
     onConnection: (connected: boolean) => void;
+    onSupplyMission?: (event: { type: string; data: unknown }) => void;
   },
 ) {
   socket = io(runtimeConfig.socketUrl || "http://localhost:4000", {
@@ -28,6 +29,7 @@ export function connectMissionSocket(
   });
   socket.on("disconnect", () => handlers.onConnection(false));
   socket.on("drone:telemetry", handlers.onTelemetry);
+  socket.on("supply:mission", (event) => handlers.onSupplyMission?.(event));
   return () => {
     socket?.disconnect();
     socket = undefined;

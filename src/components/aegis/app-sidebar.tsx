@@ -11,13 +11,14 @@ import {
   Package,
   Settings,
   ShieldCheck,
+  LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useMission } from "@/lib/mission-store";
+import { useAuth } from "@/lib/auth-context";
 
 const NAV = [
   { n: "01", to: "/", label: "Mission Dashboard", icon: LayoutDashboard },
-  { n: "02", to: "/detection", label: "Live Detection", icon: Crosshair },
+  { n: "02", to: "/detection", label: "Rescue Detection", icon: Crosshair },
   { n: "03", to: "/navigation", label: "Map & Navigation", icon: Map },
   { n: "04", to: "/payload", label: "Payload Control", icon: Package },
   { n: "05", to: "/alerts", label: "Alert Center", icon: BellRing },
@@ -28,7 +29,7 @@ const NAV = [
 
 export function AppSidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { operator } = useMission();
+  const { user, logout } = useAuth();
 
   return (
     <aside
@@ -54,7 +55,7 @@ export function AppSidebar({ collapsed, onToggle }: { collapsed: boolean; onTogg
       </div>
 
       <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
-        {NAV.map((item) => {
+        {NAV.filter((item) => item.to !== "/settings" || user?.role === "admin").map((item) => {
           const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
           return (
             <Link
@@ -102,13 +103,21 @@ export function AppSidebar({ collapsed, onToggle }: { collapsed: boolean; onTogg
           </div>
           {!collapsed && (
             <div className="min-w-0">
-              <div className="truncate text-[12px] font-semibold">{operator.name}</div>
+              <div className="truncate text-[12px] font-semibold">
+                {user?.displayName ?? "Authenticated user"}
+              </div>
               <div className="truncate text-[10px] text-muted-foreground">
-                {operator.role} · {operator.id}
+                {user?.role.toUpperCase()} · {user?.id}
               </div>
             </div>
           )}
         </div>
+        <button
+          onClick={() => void logout()}
+          className="flex w-full items-center justify-center gap-1.5 rounded-sm border border-destructive/35 py-1.5 text-[11px] font-semibold text-destructive"
+        >
+          <LogOut className="size-3.5" /> {!collapsed && "Logout"}
+        </button>
         <button
           onClick={onToggle}
           className="flex w-full items-center justify-center gap-1.5 rounded-sm border border-border py-1.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"

@@ -123,8 +123,11 @@ function SettingsPage() {
           <Row label="Cloud sync" hint="Stream telemetry and detections to the ground station.">
             <Switch checked={cloudConnected} onCheckedChange={setCloudConnected} />
           </Row>
-          <Row label="Demo mode" hint="Accelerated scripted scenario for presentations.">
-            <Switch checked={demoMode} onCheckedChange={setDemoMode} />
+          <Row
+            label="Runtime data mode"
+            hint="Configured by the backend environment; cannot be changed from the browser."
+          >
+            <Switch checked={demoMode} onCheckedChange={setDemoMode} disabled />
           </Row>
         </Panel>
 

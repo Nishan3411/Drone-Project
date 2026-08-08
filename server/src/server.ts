@@ -3,21 +3,13 @@ import { Server } from "socket.io";
 import { createApp } from "./app";
 import { env } from "./config/env";
 import { registerMissionSocket } from "./sockets/mission-socket";
-import jwt from "jsonwebtoken";
+import { authenticateSocket } from "./services/auth-session";
 
-const httpServer = createServer(createApp());
+const app = createApp();
+const httpServer = createServer(app);
 const io = new Server(httpServer, { cors: { origin: env.CLIENT_URL, credentials: true } });
-io.use((socket, next) => {
-  if (env.DATA_MODE === "demo") return next();
-  const token = socket.handshake.auth.token;
-  if (typeof token !== "string") return next(new Error("Authentication required"));
-  try {
-    jwt.verify(token, env.JWT_SECRET);
-    next();
-  } catch {
-    next(new Error("Invalid authentication token"));
-  }
-});
+app.set("io", io);
+io.use(authenticateSocket);
 registerMissionSocket(io);
 
 httpServer.listen(env.PORT, () => {

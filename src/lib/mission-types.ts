@@ -1,7 +1,7 @@
 export type Severity = "INFO" | "WARNING" | "HIGH" | "CRITICAL";
 export type MissionState = "IDLE" | "ACTIVE" | "PAUSED" | "RTH" | "MANUAL" | "ABORTED";
 export type TrackStatus = "TRACKING" | "MONITORING" | "LOST";
-export type ObjectClass = "Human" | "Vehicle" | "Fire" | "Unknown";
+export type ObjectClass = "Human" | "Animal" | "Vehicle" | "Fire" | "Unknown";
 
 export interface Telemetry {
   battery: number;
@@ -45,6 +45,51 @@ export interface AlertItem {
   mission: string;
   coords: string;
   status: "ACTIVE" | "ACKNOWLEDGED" | "RESOLVED";
+  rescueTargetId?: string;
+}
+
+export type RescuePayloadKind = "food" | "medicine" | "rescue_kit";
+export type RescueMissionStatus =
+  "VERIFIED" | "PENDING" | "AUTHORIZED" | "DISPATCHED" | "DELIVERED" | "FAILED" | "CANCELLED";
+export type RescueLocationSource = "device_gps" | "operator_selected" | "simulated";
+
+export interface RescueLocation {
+  lat: number;
+  lng: number;
+  accuracyMeters: number | null;
+  timestamp: string;
+  source: RescueLocationSource;
+  operatorConfirmed: boolean;
+}
+
+export interface VerifiedRescueTarget {
+  id: string;
+  detectionId: string;
+  trackId: string;
+  confidence: number;
+  activity: string;
+  lat: number;
+  lng: number;
+  accuracyMeters: number | null;
+  locationTimestamp: string;
+  locationSource: RescueLocationSource;
+  operatorConfirmed: boolean;
+  simulatedLocation: boolean;
+  status: RescueMissionStatus;
+  payloadKind?: RescuePayloadKind;
+  payloadId?: string;
+  supplyMissionId?: string;
+  commandId?: string;
+  payloadName?: string;
+  quantity?: number;
+  unitWeightKg?: number;
+  totalWeightKg?: number;
+  capacityKg?: number;
+  authorizedAt?: string;
+  authorizationExpiresAt?: string;
+  dispatchedAt?: string;
+  deliveredAt?: string;
+  failureReason?: string;
 }
 
 export interface Waypoint {
