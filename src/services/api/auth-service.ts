@@ -8,6 +8,32 @@ export interface AuthUser {
 }
 
 export const authService = {
+  async register(input: {
+    name: string;
+    email: string;
+    password: string;
+    requestedRole: "observer" | "operator" | "commander";
+  }) {
+    return (
+      await apiRequest<{
+        data: { userId: string; email: string; status: string; emailSent: boolean };
+      }>("/auth/register", { method: "POST", body: JSON.stringify(input) })
+    ).data;
+  },
+  async verifyRegistration(email: string, code: string) {
+    return (
+      await apiRequest<{ data: { status: string; message: string } }>("/auth/register/verify", {
+        method: "POST",
+        body: JSON.stringify({ email, code }),
+      })
+    ).data;
+  },
+  async resendRegistrationCode(email: string) {
+    await apiRequest("/auth/register/resend", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  },
   async login(email: string, password: string) {
     const response = await apiRequest<{ data: { token: string; user: AuthUser } }>("/auth/login", {
       method: "POST",

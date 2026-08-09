@@ -15,6 +15,12 @@ function LoginPage() {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [recovery, setRecovery] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const [registrationCreated, setRegistrationCreated] = useState(false);
+  const [name, setName] = useState("");
+  const [requestedRole, setRequestedRole] = useState<"observer" | "operator" | "commander">(
+    "observer",
+  );
   const [resetRequested, setResetRequested] = useState(false);
   const [code, setCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -53,12 +59,38 @@ function LoginPage() {
     }
   };
 
+  const runRegistration = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (!registrationCreated) {
+        const result = await authService.register({
+          name,
+          email,
+          password,
+          requestedRole,
+        });
+        setRegistrationCreated(true);
+        if (!result.emailSent)
+          setError("Account created, but email delivery must be configured by an administrator.");
+      } else {
+        const result = await authService.verifyRegistration(email, code);
+        setError(result.message);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Registration failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="grid min-h-screen place-items-center bg-background p-4">
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (recovery) void runRecovery();
+          if (registering) void runRegistration();
+          else if (recovery) void runRecovery();
           else void run(() => login(email, password));
         }}
         className="w-full max-w-sm rounded-sm border border-primary/30 bg-card p-6 shadow-2xl"
@@ -75,6 +107,19 @@ function LoginPage() {
         <div className="mb-4 rounded-sm border border-warning/35 bg-warning/10 p-2 text-center text-[10px] font-bold text-warning">
           {demo ? "DEMO / SIMULATION MODE" : "LIVE MODE"}
         </div>
+        {registering && !registrationCreated && (
+          <label className="mb-3 block text-xs font-semibold">
+            Full name
+            <input
+              aria-label="Full name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              className="mt-1 w-full rounded-sm border border-border bg-background px-3 py-2"
+              required
+              minLength={2}
+            />
+          </label>
+        )}
         <label className="mb-3 block text-xs font-semibold">
           Email
           <input
@@ -86,7 +131,7 @@ function LoginPage() {
             required
           />
         </label>
-        {!recovery && (
+        {!recovery && (!registering || !registrationCreated) && (
           <label className="mb-4 block text-xs font-semibold">
             Password
             <input
@@ -97,6 +142,38 @@ function LoginPage() {
               className="mt-1 w-full rounded-sm border border-border bg-background px-3 py-2"
               required
               minLength={12}
+            />
+          </label>
+        )}
+        {registering && !registrationCreated && (
+          <label className="mb-4 block text-xs font-semibold">
+            Requested role
+            <select
+              aria-label="Requested role"
+              value={requestedRole}
+              onChange={(event) => setRequestedRole(event.target.value as typeof requestedRole)}
+              className="mt-1 w-full rounded-sm border border-border bg-background px-3 py-2"
+            >
+              <option value="observer">Observer</option>
+              <option value="operator">Operator</option>
+              <option value="commander">Commander</option>
+            </select>
+            <span className="mt-1 block text-[10px] text-muted-foreground">
+              An administrator must approve the requested role. Administrator cannot be
+              self-selected.
+            </span>
+          </label>
+        )}
+        {registering && registrationCreated && (
+          <label className="mb-4 block text-xs font-semibold">
+            Email verification code
+            <input
+              aria-label="Registration verification code"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              className="mt-1 w-full rounded-sm border border-border bg-background px-3 py-2"
+              maxLength={6}
+              required
             />
           </label>
         )}
@@ -136,7 +213,15 @@ function LoginPage() {
           disabled={busy}
           className="w-full rounded-sm border border-primary/50 bg-primary/15 py-2 text-xs font-bold text-primary disabled:opacity-50"
         >
-          {recovery ? (resetRequested ? "RESET PASSWORD" : "SEND RESET CODE") : "LOGIN"}
+          {registering
+            ? registrationCreated
+              ? "VERIFY EMAIL"
+              : "CREATE ACCOUNT"
+            : recovery
+              ? resetRequested
+                ? "RESET PASSWORD"
+                : "SEND RESET CODE"
+              : "LOGIN"}
         </button>
         {demo && (
           <button
@@ -148,7 +233,7 @@ function LoginPage() {
             DEMO OPERATOR LOGIN
           </button>
         )}
-        {!demo && (
+        {!demo && !registering && (
           <button
             type="button"
             onClick={() => {
@@ -159,6 +244,32 @@ function LoginPage() {
             className="mt-3 w-full text-xs text-primary underline"
           >
             {recovery ? "Return to login" : "Forgot password?"}
+          </button>
+        )}
+        {!demo && !recovery && (
+          <button
+            type="button"
+            onClick={() => {
+              setRegistering((value) => !value);
+              setRegistrationCreated(false);
+              setError(undefined);
+            }}
+            className="mt-3 w-full text-xs text-primary underline"
+          >
+            {registering ? "Return to login" : "Create a new account"}
+          </button>
+        )}
+        {registering && registrationCreated && (
+          <button
+            type="button"
+            onClick={() =>
+              void authService
+                .resendRegistrationCode(email)
+                .then(() => setError("A new code was requested."))
+            }
+            className="mt-2 w-full text-xs text-muted-foreground underline"
+          >
+            Resend verification code
           </button>
         )}
       </form>

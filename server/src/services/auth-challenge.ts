@@ -19,7 +19,29 @@ export async function issueChallenge(
     expiresAt: new Date(Date.now() + env.AUTH_CODE_TTL_SECONDS * 1000),
   });
   let delivered = false;
-  if (env.EMAIL_WEBHOOK_URL) {
+  if (env.RESEND_API_KEY) {
+    try {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${env.RESEND_API_KEY}`,
+          "content-type": "application/json",
+          "user-agent": "AegisDrone/1.0",
+          "idempotency-key": `aegis-${purpose.toLowerCase()}-${user.id}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          from: env.EMAIL_FROM,
+          to: [user.email],
+          subject:
+            purpose === "PASSWORD_RESET" ? "Aegis password reset" : "Verify your Aegis account",
+          text: `Your Aegis security code is ${code}. It expires in ${Math.round(env.AUTH_CODE_TTL_SECONDS / 60)} minutes.`,
+        }),
+      });
+      delivered = response.ok;
+    } catch {
+      delivered = false;
+    }
+  } else if (env.EMAIL_WEBHOOK_URL) {
     try {
       const response = await fetch(env.EMAIL_WEBHOOK_URL, {
         method: "POST",

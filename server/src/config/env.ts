@@ -16,6 +16,10 @@ const schema = z.object({
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().url().optional(),
   ),
+  RESEND_API_KEY: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().min(10).optional(),
+  ),
   EMAIL_FROM: z.string().email().default("security@aegis.local"),
   AUTH_CODE_TTL_SECONDS: z.coerce.number().int().min(300).max(1800).default(600),
   DATA_MODE: z.enum(["demo", "live"]).default("demo"),

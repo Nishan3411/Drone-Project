@@ -68,11 +68,19 @@ For restart-safe live persistence, start MySQL, run `npm run db:migrate` and `np
 
 ## Administration and account recovery
 
+- LIVE users can create accounts with their real name, email address, password, and a requested
+  Observer, Operator, or Commander role. Administrator cannot be selected during registration.
+- New accounts move through `PENDING_VERIFICATION` → `PENDING_APPROVAL` → `ACTIVE`. Email verification
+  is mandatory, and an existing administrator must approve the requested role and mission assignment
+  before login is permitted.
+- The application uses one shared operational dashboard with server-enforced role permissions. It does
+  not duplicate the dashboard for each role; administrators receive additional user/audit controls.
 - Administrators can manage account roles/statuses and inspect durable audit events from **Settings**.
 - LIVE mode provides rate-limited email verification and password-reset code endpoints. Codes are
   HMAC-protected in `auth_challenges`, expire after ten minutes by default, are single-use, and are
   never returned by LIVE APIs or written to logs.
-- Configure `EMAIL_WEBHOOK_URL` with a trusted HTTPS mail-delivery webhook before using email codes.
+- Configure `RESEND_API_KEY` and a verified `EMAIL_FROM` address for real delivery through Resend, or
+  configure `EMAIL_WEBHOOK_URL` with a trusted HTTPS mail-delivery webhook before using email codes.
   The webhook receives `from`, `to`, `subject`, and `text`. Without it, the UI reports that email
   delivery is not configured; the system does not pretend that a message was sent.
 - Run `npm run test:mysql` with the local MySQL service available to verify real DATETIME writes and

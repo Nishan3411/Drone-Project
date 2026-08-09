@@ -105,6 +105,12 @@ export class MySqlMissionRepository implements MissionRepository {
     );
     return rows.length === 1;
   }
+  async addMember(missionId: string, userId: string) {
+    await this.pool.execute(
+      "INSERT IGNORE INTO mission_members (mission_id,user_id) VALUES (?,?)",
+      [missionId, userId],
+    );
+  }
   async listAccessible(userId: string, role: string) {
     if (role === "admin") return this.list();
     const [rows] = await this.pool.execute<RowDataPacket[]>(

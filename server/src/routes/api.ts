@@ -100,6 +100,105 @@ const strongPassword = z
   .regex(/[0-9]/, "Password requires a number")
   .regex(/[^A-Za-z0-9]/, "Password requires a symbol");
 
+apiRouter.post("/auth/register", async (req, res) => {
+  if (env.DATA_MODE !== "live")
+    return res.status(409).json({
+      error: { code: "LIVE_ONLY", message: "Real registration is available in LIVE mode" },
+    });
+  const input = z
+    .object({
+      name: z.string().trim().min(2).max(120),
+      email: z
+        .string()
+        .email()
+        .transform((value) => value.toLowerCase()),
+      password: strongPassword,
+      requestedRole: z.enum(["observer", "operator", "commander"]),
+    })
+    .parse(req.body);
+  if (await repositories.auth.findUserByEmail(input.email))
+    return res.status(409).json({
+      error: { code: "ACCOUNT_EXISTS", message: "An account already exists for this email" },
+    });
+  const user = await repositories.auth.createUser({
+    id: randomUUID(),
+    email: input.email,
+    displayName: input.name,
+    passwordHash: await hash(input.password, 12),
+    role: input.requestedRole,
+  });
+  if (!user) throw new Error("USER_CREATE_FAILED");
+  const delivery = await issueChallenge(user, "EMAIL_VERIFICATION");
+  await repositories.auth.audit({
+    userId: user.id,
+    role: user.role,
+    action: "USER_REGISTERED",
+    result: delivery.delivered ? "SUCCESS" : "FAILED",
+    metadata: { requestedRole: input.requestedRole },
+  });
+  (req.app.get("io") as Server | undefined)?.to("admin").emit("admin:user", {
+    type: "USER_REGISTERED",
+    userId: user.id,
+  });
+  res.status(201).json({
+    data: {
+      userId: user.id,
+      email: user.email,
+      status: "PENDING_VERIFICATION",
+      emailSent: delivery.delivered,
+    },
+    ...(!delivery.delivered
+      ? {
+          error: {
+            code: "EMAIL_NOT_CONFIGURED",
+            message: "Account created, but email delivery is not configured",
+          },
+        }
+      : {}),
+  });
+});
+
+apiRouter.post("/auth/register/resend", async (req, res) => {
+  const { email } = z.object({ email: z.string().email() }).parse(req.body);
+  if (env.DATA_MODE === "live") {
+    const user = await repositories.auth.findUserByEmail(email.toLowerCase());
+    if (user?.status === "PENDING_VERIFICATION") await issueChallenge(user, "EMAIL_VERIFICATION");
+  }
+  res.status(202).json({ data: { message: "If verification is pending, a new code was sent." } });
+});
+
+apiRouter.post("/auth/register/verify", async (req, res) => {
+  const input = z
+    .object({ email: z.string().email(), code: z.string().regex(/^\d{6}$/) })
+    .parse(req.body);
+  if (env.DATA_MODE !== "live")
+    return res.status(409).json({
+      error: { code: "LIVE_ONLY", message: "Registration verification uses live accounts" },
+    });
+  const user = await repositories.auth.findUserByEmail(input.email.toLowerCase());
+  if (!user || !(await consumeChallenge(user.id, "EMAIL_VERIFICATION", input.code)))
+    return res
+      .status(400)
+      .json({ error: { code: "INVALID_CODE", message: "Code is invalid or expired" } });
+  await repositories.auth.markEmailVerified(user.id);
+  await repositories.auth.audit({
+    userId: user.id,
+    role: user.role,
+    action: "EMAIL_VERIFIED",
+    result: "SUCCESS",
+  });
+  (req.app.get("io") as Server | undefined)?.to("admin").emit("admin:user", {
+    type: "EMAIL_VERIFIED",
+    userId: user.id,
+  });
+  res.json({
+    data: {
+      status: "PENDING_APPROVAL",
+      message: "Email verified. An administrator must approve access.",
+    },
+  });
+});
+
 apiRouter.post("/auth/password/forgot", async (req, res) => {
   const { email } = z.object({ email: z.string().email() }).parse(req.body);
   if (env.DATA_MODE === "live") {
@@ -929,12 +1028,25 @@ apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
   const input = z
     .object({
       role: z.enum(["observer", "operator", "commander", "admin"]),
-      status: z.enum(["ACTIVE", "DISABLED", "LOCKED"]),
+      status: z.enum(["PENDING_VERIFICATION", "PENDING_APPROVAL", "ACTIVE", "DISABLED", "LOCKED"]),
+      missionId: z.string().min(1).optional(),
     })
     .parse(req.body);
-  if (env.DATA_MODE === "live")
+  if (env.DATA_MODE === "live") {
+    const target = await repositories.auth.findUserById(String(req.params.id));
+    if (!target)
+      return res.status(404).json({ error: { code: "USER_NOT_FOUND", message: "User not found" } });
+    if (input.status === "ACTIVE" && target.status === "PENDING_VERIFICATION")
+      return res.status(409).json({
+        error: {
+          code: "EMAIL_VERIFICATION_REQUIRED",
+          message: "Email verification is required before approval",
+        },
+      });
     await repositories.auth.updateUser(String(req.params.id), input.role, input.status);
-  else {
+    if (input.status === "ACTIVE" && input.missionId)
+      await repositories.missions.addMember(input.missionId, String(req.params.id));
+  } else {
     const user = demoStore.users.find((item) => item.id === req.params.id);
     if (!user)
       return res.status(404).json({ error: { code: "USER_NOT_FOUND", message: "User not found" } });
@@ -948,6 +1060,10 @@ apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
       result: "SUCCESS",
       metadata: { targetUserId: req.params.id, ...input },
     });
+  (req.app.get("io") as Server | undefined)?.to("admin").emit("admin:user", {
+    type: "USER_ACCESS_CHANGED",
+    userId: req.params.id,
+  });
   res.json({ data: { id: req.params.id, ...input } });
 });
 apiRouter.put("/admin/settings/:key", requireRole("admin"), async (req, res) => {

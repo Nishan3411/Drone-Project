@@ -32,7 +32,8 @@ const detectionColumns: Record<string, string> = {
   location_operator_confirmed: "BOOLEAN NOT NULL DEFAULT FALSE",
 };
 const userColumns: Record<string, string> = {
-  status: "ENUM('ACTIVE','DISABLED','LOCKED') NOT NULL DEFAULT 'ACTIVE'",
+  status:
+    "ENUM('PENDING_VERIFICATION','PENDING_APPROVAL','ACTIVE','DISABLED','LOCKED') NOT NULL DEFAULT 'PENDING_VERIFICATION'",
   last_login_at: "DATETIME(3)",
   email_verified_at: "DATETIME(3)",
 };
@@ -44,6 +45,9 @@ for (const [column, definition] of Object.entries(userColumns)) {
   if (rows.length === 0)
     await connection.query(`ALTER TABLE users ADD COLUMN \`${column}\` ${definition}`);
 }
+await connection.query(
+  "ALTER TABLE users MODIFY status ENUM('PENDING_VERIFICATION','PENDING_APPROVAL','ACTIVE','DISABLED','LOCKED') NOT NULL DEFAULT 'PENDING_VERIFICATION'",
+);
 for (const [column, definition] of Object.entries(detectionColumns)) {
   const [rows] = await connection.query<mysql.RowDataPacket[]>(
     "SELECT 1 FROM information_schema.columns WHERE table_schema=? AND table_name='detections' AND column_name=? LIMIT 1",

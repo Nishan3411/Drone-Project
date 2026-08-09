@@ -65,14 +65,18 @@ function SettingsPage() {
 
   useEffect(() => {
     if (!isAdmin) return;
-    Promise.all([adminService.users(), adminService.audits()])
-      .then(([nextUsers, nextAudits]) => {
-        setUsers(nextUsers);
-        setAudits(nextAudits);
-      })
-      .catch((error: unknown) =>
-        setAdminError(error instanceof Error ? error.message : "Unable to load administration"),
-      );
+    const refresh = () =>
+      Promise.all([adminService.users(), adminService.audits()])
+        .then(([nextUsers, nextAudits]) => {
+          setUsers(nextUsers);
+          setAudits(nextAudits);
+        })
+        .catch((error: unknown) =>
+          setAdminError(error instanceof Error ? error.message : "Unable to load administration"),
+        );
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5_000);
+    return () => window.clearInterval(timer);
   }, [isAdmin]);
 
   const updateUser = async (next: AdminUser) => {
@@ -234,6 +238,35 @@ function SettingsPage() {
                   <div className="min-w-0">
                     <div className="truncate font-semibold">{account.displayName}</div>
                     <div className="truncate text-muted-foreground">{account.email}</div>
+                    <div className="mt-1 flex gap-1">
+                      <StatusBadge tone={account.emailVerifiedAt ? "success" : "warning"}>
+                        {account.emailVerifiedAt ? "EMAIL VERIFIED" : "EMAIL PENDING"}
+                      </StatusBadge>
+                      {account.status === "PENDING_APPROVAL" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void adminService
+                              .updateUser({ ...account, status: "ACTIVE" }, "AG-2026-042")
+                              .then(() =>
+                                setUsers((current) =>
+                                  current.map((item) =>
+                                    item.id === account.id ? { ...item, status: "ACTIVE" } : item,
+                                  ),
+                                ),
+                              )
+                              .catch((error: unknown) =>
+                                setAdminError(
+                                  error instanceof Error ? error.message : "Approval failed",
+                                ),
+                              )
+                          }
+                          className="rounded-sm border border-success/40 px-2 text-[10px] font-bold text-success"
+                        >
+                          APPROVE + ASSIGN
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <select
                     aria-label={`Role for ${account.displayName}`}
@@ -259,6 +292,8 @@ function SettingsPage() {
                     }
                     className="rounded-sm border border-border bg-background p-1.5"
                   >
+                    <option value="PENDING_VERIFICATION">Pending verification</option>
+                    <option value="PENDING_APPROVAL">Pending approval</option>
                     <option value="ACTIVE">Active</option>
                     <option value="DISABLED">Disabled</option>
                     <option value="LOCKED">Locked</option>

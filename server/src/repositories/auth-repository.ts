@@ -7,7 +7,8 @@ interface UserRow extends RowDataPacket {
   passwordHash: string;
   displayName: string;
   role: Role;
-  status: "ACTIVE" | "DISABLED" | "LOCKED";
+  status: "PENDING_VERIFICATION" | "PENDING_APPROVAL" | "ACTIVE" | "DISABLED" | "LOCKED";
+  emailVerifiedAt: Date | null;
 }
 
 export class MySqlAuthRepository {
@@ -15,7 +16,7 @@ export class MySqlAuthRepository {
 
   async findUserByEmail(email: string) {
     const [rows] = await this.pool.execute<UserRow[]>(
-      `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status
+      `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status,email_verified_at AS emailVerifiedAt
        FROM users WHERE email=? LIMIT 1`,
       [email],
     );
@@ -24,11 +25,26 @@ export class MySqlAuthRepository {
 
   async findUserById(id: string) {
     const [rows] = await this.pool.execute<UserRow[]>(
-      `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status
+      `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status,email_verified_at AS emailVerifiedAt
        FROM users WHERE id=? LIMIT 1`,
       [id],
     );
     return rows[0] ?? null;
+  }
+
+  async createUser(record: {
+    id: string;
+    email: string;
+    displayName: string;
+    passwordHash: string;
+    role: Exclude<Role, "admin">;
+  }) {
+    await this.pool.execute(
+      `INSERT INTO users (id,email,password_hash,display_name,role,status)
+       VALUES (?,?,?,?,?,'PENDING_VERIFICATION')`,
+      [record.id, record.email, record.passwordHash, record.displayName, record.role],
+    );
+    return this.findUserById(record.id);
   }
 
   async createChallenge(record: {
@@ -58,7 +74,10 @@ export class MySqlAuthRepository {
   }
 
   async markEmailVerified(userId: string) {
-    await this.pool.execute("UPDATE users SET email_verified_at=NOW(3) WHERE id=?", [userId]);
+    await this.pool.execute(
+      "UPDATE users SET email_verified_at=NOW(3),status='PENDING_APPROVAL' WHERE id=? AND status='PENDING_VERIFICATION'",
+      [userId],
+    );
   }
 
   async updatePassword(userId: string, passwordHash: string) {
@@ -133,7 +152,7 @@ export class MySqlAuthRepository {
 
   async listUsers() {
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      "SELECT id,email,display_name AS displayName,role,status,created_at AS createdAt,updated_at AS updatedAt,last_login_at AS lastLoginAt FROM users ORDER BY display_name",
+      "SELECT id,email,display_name AS displayName,role,status,created_at AS createdAt,updated_at AS updatedAt,last_login_at AS lastLoginAt,email_verified_at AS emailVerifiedAt FROM users ORDER BY created_at DESC",
     );
     return rows;
   }
@@ -148,7 +167,11 @@ export class MySqlAuthRepository {
     return rows;
   }
 
-  async updateUser(id: string, role: Role, status: "ACTIVE" | "DISABLED" | "LOCKED") {
+  async updateUser(
+    id: string,
+    role: Role,
+    status: "PENDING_VERIFICATION" | "PENDING_APPROVAL" | "ACTIVE" | "DISABLED" | "LOCKED",
+  ) {
     await this.pool.execute("UPDATE users SET role=?,status=? WHERE id=?", [role, status, id]);
   }
 

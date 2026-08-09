@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { hash } from "bcryptjs";
 import { afterAll, describe, expect, it } from "vitest";
 import { db } from "../src/db/mysql";
 import { MySqlAuthRepository } from "../src/repositories/auth-repository";
@@ -8,9 +9,11 @@ describe("MySQL persistence integration", () => {
   const workflow = new MySqlRescueWorkflowRepository(db);
   const auth = new MySqlAuthRepository(db);
   const detectionId = `DET-INT-${randomUUID()}`;
+  const userId = randomUUID();
 
   afterAll(async () => {
     await db.execute("DELETE FROM detections WHERE id=?", [detectionId]);
+    await db.execute("DELETE FROM users WHERE id=?", [userId]);
     await db.end();
   });
 
@@ -57,5 +60,20 @@ describe("MySQL persistence integration", () => {
     });
     const rows = await auth.listAuditEvents(10);
     expect(rows.some((row) => row.action === "MYSQL_INTEGRATION_TEST")).toBe(true);
+  });
+
+  it("persists registration, verification, and administrator approval states", async () => {
+    const created = await auth.createUser({
+      id: userId,
+      email: `integration-${userId}@example.com`,
+      displayName: "Integration User",
+      passwordHash: await hash("StrongIntegration!2026", 4),
+      role: "operator",
+    });
+    expect(created?.status).toBe("PENDING_VERIFICATION");
+    await auth.markEmailVerified(userId);
+    expect((await auth.findUserById(userId))?.status).toBe("PENDING_APPROVAL");
+    await auth.updateUser(userId, "operator", "ACTIVE");
+    expect((await auth.findUserById(userId))?.status).toBe("ACTIVE");
   });
 });

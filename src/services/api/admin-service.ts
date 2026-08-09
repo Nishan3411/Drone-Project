@@ -2,8 +2,9 @@ import { apiRequest } from "./api-client";
 import type { AuthUser } from "./auth-service";
 
 export interface AdminUser extends AuthUser {
-  status: "ACTIVE" | "DISABLED" | "LOCKED";
+  status: "PENDING_VERIFICATION" | "PENDING_APPROVAL" | "ACTIVE" | "DISABLED" | "LOCKED";
   lastLoginAt?: string | null;
+  emailVerifiedAt?: string | null;
 }
 
 export interface AuditEvent {
@@ -24,11 +25,11 @@ export const adminService = {
   async audits() {
     return (await apiRequest<{ data: AuditEvent[] }>("/admin/audit-events")).data;
   },
-  async updateUser(user: AdminUser) {
+  async updateUser(user: AdminUser, missionId?: string) {
     return (
       await apiRequest<{ data: AdminUser }>(`/admin/users/${user.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ role: user.role, status: user.status }),
+        body: JSON.stringify({ role: user.role, status: user.status, missionId }),
       })
     ).data;
   },

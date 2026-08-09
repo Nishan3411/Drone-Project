@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash VARCHAR(255) NOT NULL,
   display_name VARCHAR(120) NOT NULL,
   role ENUM('observer','operator','commander','admin') NOT NULL DEFAULT 'observer',
-  status ENUM('ACTIVE','DISABLED','LOCKED') NOT NULL DEFAULT 'ACTIVE',
+  status ENUM('PENDING_VERIFICATION','PENDING_APPROVAL','ACTIVE','DISABLED','LOCKED') NOT NULL DEFAULT 'PENDING_VERIFICATION',
   last_login_at DATETIME(3),
   email_verified_at DATETIME(3),
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),

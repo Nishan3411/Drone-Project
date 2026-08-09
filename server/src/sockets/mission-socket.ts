@@ -9,6 +9,8 @@ const emittedCommands = new Set<string>();
 export function registerMissionSocket(io: Server) {
   io.on("connection", (socket) => {
     socket.emit("connection:status", { status: "CONNECTED", serverTime: new Date().toISOString() });
+    const connectedActor = socket.data.actor as { id: string; role: string } | undefined;
+    if (connectedActor?.role === "admin") void socket.join("admin");
     socket.on("mission:join", async (missionId: string) => {
       const actor = socket.data.actor as { id: string; role: string } | undefined;
       if (!actor) return socket.emit("mission:denied", { code: "AUTHENTICATION_REQUIRED" });
