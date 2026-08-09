@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
-import { compare } from "bcryptjs";
+import { compare, hash } from "bcryptjs";
 import { z } from "zod";
 import { env } from "../config/env";
 import { authenticate, requireMissionAccess, requireRole } from "../middleware/auth";
@@ -24,6 +24,7 @@ import {
   SupplyWorkflowError,
   type SupplyMissionState,
 } from "../services/supply-workflow";
+import { consumeChallenge, issueChallenge } from "../services/auth-challenge";
 
 export const apiRouter = Router();
 
@@ -90,7 +91,86 @@ apiRouter.post("/auth/login", async (req, res) => {
     });
   res.json({ data: { token, user: safeUser, mode: env.DATA_MODE } });
 });
+const strongPassword = z
+  .string()
+  .min(12)
+  .max(128)
+  .regex(/[a-z]/, "Password requires a lowercase letter")
+  .regex(/[A-Z]/, "Password requires an uppercase letter")
+  .regex(/[0-9]/, "Password requires a number")
+  .regex(/[^A-Za-z0-9]/, "Password requires a symbol");
+
+apiRouter.post("/auth/password/forgot", async (req, res) => {
+  const { email } = z.object({ email: z.string().email() }).parse(req.body);
+  if (env.DATA_MODE === "live") {
+    const user = await repositories.auth.findUserByEmail(email.toLowerCase());
+    if (user?.status === "ACTIVE") {
+      const delivery = await issueChallenge(user, "PASSWORD_RESET");
+      await repositories.auth.audit({
+        userId: user.id,
+        role: user.role,
+        action: "PASSWORD_RESET_REQUESTED",
+        result: delivery.delivered ? "SUCCESS" : "FAILED",
+      });
+    }
+  }
+  res
+    .status(202)
+    .json({ data: { message: "If the account exists, reset instructions were sent." } });
+});
+
+apiRouter.post("/auth/password/reset", async (req, res) => {
+  const input = z
+    .object({
+      email: z.string().email(),
+      code: z.string().regex(/^\d{6}$/),
+      password: strongPassword,
+    })
+    .parse(req.body);
+  if (env.DATA_MODE !== "live")
+    return res
+      .status(409)
+      .json({ error: { code: "LIVE_ONLY", message: "Password recovery uses live accounts" } });
+  const user = await repositories.auth.findUserByEmail(input.email.toLowerCase());
+  if (!user || !(await consumeChallenge(user.id, "PASSWORD_RESET", input.code)))
+    return res
+      .status(400)
+      .json({ error: { code: "INVALID_CODE", message: "Code is invalid or expired" } });
+  await repositories.auth.updatePassword(user.id, await hash(input.password, 12));
+  await repositories.auth.audit({
+    userId: user.id,
+    role: user.role,
+    action: "PASSWORD_RESET",
+    result: "SUCCESS",
+  });
+  res.status(204).end();
+});
 apiRouter.use(authenticate);
+apiRouter.post("/auth/email/request", async (req, res) => {
+  if (env.DATA_MODE !== "live")
+    return res
+      .status(409)
+      .json({ error: { code: "LIVE_ONLY", message: "Email verification uses live accounts" } });
+  const user = await repositories.auth.findUserById(req.actor!.id);
+  if (!user)
+    return res.status(404).json({ error: { code: "USER_NOT_FOUND", message: "User not found" } });
+  const delivery = await issueChallenge(user, "EMAIL_VERIFICATION");
+  res.status(delivery.delivered ? 202 : 503).json({
+    data: { delivered: delivery.delivered },
+    ...(!delivery.delivered
+      ? { error: { code: "EMAIL_NOT_CONFIGURED", message: "Email delivery is not configured" } }
+      : {}),
+  });
+});
+apiRouter.post("/auth/email/verify", async (req, res) => {
+  const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+  if (!(await consumeChallenge(req.actor!.id, "EMAIL_VERIFICATION", code)))
+    return res
+      .status(400)
+      .json({ error: { code: "INVALID_CODE", message: "Code is invalid or expired" } });
+  await repositories.auth.markEmailVerified(req.actor!.id);
+  res.status(204).end();
+});
 apiRouter.post("/auth/logout", async (req, res) => {
   await revokeAccessToken(req.actor!);
   if (env.DATA_MODE === "live")

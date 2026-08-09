@@ -63,8 +63,21 @@ For restart-safe live persistence, start MySQL, run `npm run db:migrate` and `np
   DEMO-only. The UI mode is fixed at startup and cannot be switched by a browser toggle.
 - In LIVE mode, unconfigured mission creation, route mutation, legacy payload commands, and the example
   AI adapter return `LIVE_OPERATION_UNAVAILABLE`; they never fall back to in-memory demo records.
-- OTP, passkeys/WebAuthn, and managed account recovery are deliberately deferred extension points and
-  are not represented as complete.
+- Passkeys/WebAuthn and SMS OTP remain deferred extension points. Email-code recovery is described
+  below and requires an external delivery webhook in LIVE mode.
+
+## Administration and account recovery
+
+- Administrators can manage account roles/statuses and inspect durable audit events from **Settings**.
+- LIVE mode provides rate-limited email verification and password-reset code endpoints. Codes are
+  HMAC-protected in `auth_challenges`, expire after ten minutes by default, are single-use, and are
+  never returned by LIVE APIs or written to logs.
+- Configure `EMAIL_WEBHOOK_URL` with a trusted HTTPS mail-delivery webhook before using email codes.
+  The webhook receives `from`, `to`, `subject`, and `text`. Without it, the UI reports that email
+  delivery is not configured; the system does not pretend that a message was sent.
+- Run `npm run test:mysql` with the local MySQL service available to verify real DATETIME writes and
+  audit-schema compatibility. The regular unit suite remains deterministic and database-independent.
+- Passkeys/WebAuthn and SMS OTP remain future hardening items.
 
 ## Live integration boundaries
 

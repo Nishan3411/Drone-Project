@@ -12,6 +12,12 @@ const schema = z.object({
   DB_PASSWORD: z.string().default(""),
   JWT_SECRET: z.string().min(32).default("development-only-secret-change-me-123456"),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(300).max(86400).default(3600),
+  EMAIL_WEBHOOK_URL: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().url().optional(),
+  ),
+  EMAIL_FROM: z.string().email().default("security@aegis.local"),
+  AUTH_CODE_TTL_SECONDS: z.coerce.number().int().min(300).max(1800).default(600),
   DATA_MODE: z.enum(["demo", "live"]).default("demo"),
   TELEMETRY_PERSIST_EVERY: z.coerce.number().int().positive().default(5),
   DRONE_PAYLOAD_CAPACITY_KG: z.coerce.number().positive().default(10),

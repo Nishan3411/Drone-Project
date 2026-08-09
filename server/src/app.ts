@@ -32,6 +32,10 @@ export function createApp() {
     rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false }),
   );
   app.use(
+    ["/api/auth/password/forgot", "/api/auth/password/reset", "/api/auth/email/request"],
+    rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false }),
+  );
+  app.use(
     "/api",
     rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: true, legacyHeaders: false }),
   );

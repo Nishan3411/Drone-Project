@@ -101,4 +101,13 @@ describe("authentication and RBAC", () => {
     expect(response.body.data.mode).toBe("demo");
     expect(demoAuthenticationAllowed("live")).toBe(false);
   });
+
+  it("keeps recovery responses generic and live email verification protected", async () => {
+    const forgot = await supertest(app)
+      .post("/api/auth/password/forgot")
+      .send({ email: "unknown@aegis.local" });
+    expect(forgot.status).toBe(202);
+    expect(forgot.body.data.message).not.toContain("unknown");
+    await supertest(app).post("/api/auth/email/request").expect(401);
+  });
 });

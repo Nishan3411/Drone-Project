@@ -3,7 +3,10 @@ import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { useMission } from "@/lib/mission-store";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAuth } from "@/lib/auth-context";
+import { adminService, type AdminUser, type AuditEvent } from "@/services/api/admin-service";
+import { authService } from "@/services/api/auth-service";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -45,6 +48,7 @@ function Row({
 }
 
 function SettingsPage() {
+  const { user: authenticatedUser } = useAuth();
   const { demoMode, setDemoMode, cloudConnected, setCloudConnected, drone, operator } =
     useMission();
   const [threshold, setThreshold] = useState([88]);
@@ -52,6 +56,33 @@ function SettingsPage() {
   const [autoRth, setAutoRth] = useState(true);
   const [requireAuth, setRequireAuth] = useState(true);
   const [audio, setAudio] = useState(true);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [audits, setAudits] = useState<AuditEvent[]>([]);
+  const [adminError, setAdminError] = useState<string>();
+  const [verificationCode, setVerificationCode] = useState("");
+  const [verificationMessage, setVerificationMessage] = useState<string>();
+  const isAdmin = authenticatedUser?.role === "admin";
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    Promise.all([adminService.users(), adminService.audits()])
+      .then(([nextUsers, nextAudits]) => {
+        setUsers(nextUsers);
+        setAudits(nextAudits);
+      })
+      .catch((error: unknown) =>
+        setAdminError(error instanceof Error ? error.message : "Unable to load administration"),
+      );
+  }, [isAdmin]);
+
+  const updateUser = async (next: AdminUser) => {
+    try {
+      await adminService.updateUser(next);
+      setUsers((current) => current.map((item) => (item.id === next.id ? next : item)));
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : "Unable to update user");
+    }
+  };
 
   return (
     <div className="space-y-3">
@@ -139,8 +170,127 @@ function SettingsPage() {
           <DataRow label="Firmware" value="AEGIS-FC 4.2.1" />
           <DataRow label="Detector model" value="aegis-yolo-v8n · int8" />
           <DataRow label="Clearance" value="LEVEL 3 — PAYLOAD RELEASE" tone="success" />
+          <div className="mt-4 border-t border-border pt-3">
+            <div className="mb-2 text-xs font-semibold">Email verification</div>
+            <div className="flex gap-2">
+              <input
+                aria-label="Email verification code"
+                value={verificationCode}
+                onChange={(event) => setVerificationCode(event.target.value)}
+                placeholder="6-digit code"
+                maxLength={6}
+                className="min-w-0 flex-1 rounded-sm border border-border bg-background px-2 py-1.5 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  void authService
+                    .requestEmailVerification()
+                    .then(() => setVerificationMessage("Verification code sent"))
+                    .catch((error: unknown) =>
+                      setVerificationMessage(
+                        error instanceof Error ? error.message : "Email unavailable",
+                      ),
+                    )
+                }
+                className="rounded-sm border border-primary/40 px-2 text-xs text-primary"
+              >
+                Send code
+              </button>
+              <button
+                type="button"
+                disabled={verificationCode.length !== 6}
+                onClick={() =>
+                  void authService
+                    .verifyEmail(verificationCode)
+                    .then(() => setVerificationMessage("Email verified"))
+                    .catch((error: unknown) =>
+                      setVerificationMessage(
+                        error instanceof Error ? error.message : "Verification failed",
+                      ),
+                    )
+                }
+                className="rounded-sm border border-success/40 px-2 text-xs text-success disabled:opacity-40"
+              >
+                Verify
+              </button>
+            </div>
+            {verificationMessage && (
+              <p className="mt-2 text-[11px] text-muted-foreground">{verificationMessage}</p>
+            )}
+          </div>
         </Panel>
       </div>
+      {isAdmin && (
+        <div className="grid gap-3 xl:grid-cols-2">
+          <Panel title="USER ACCESS" eyebrow="Administrator" bodyClassName="overflow-auto p-3">
+            {adminError && <p className="mb-2 text-xs text-destructive">{adminError}</p>}
+            <div className="space-y-2">
+              {users.map((account) => (
+                <div
+                  key={account.id}
+                  className="grid grid-cols-[1fr_120px_110px] items-center gap-2 border-b border-border/60 pb-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold">{account.displayName}</div>
+                    <div className="truncate text-muted-foreground">{account.email}</div>
+                  </div>
+                  <select
+                    aria-label={`Role for ${account.displayName}`}
+                    value={account.role}
+                    onChange={(event) =>
+                      void updateUser({ ...account, role: event.target.value as AdminUser["role"] })
+                    }
+                    className="rounded-sm border border-border bg-background p-1.5"
+                  >
+                    <option value="observer">Observer</option>
+                    <option value="operator">Operator</option>
+                    <option value="commander">Commander</option>
+                    <option value="admin">Administrator</option>
+                  </select>
+                  <select
+                    aria-label={`Status for ${account.displayName}`}
+                    value={account.status}
+                    onChange={(event) =>
+                      void updateUser({
+                        ...account,
+                        status: event.target.value as AdminUser["status"],
+                      })
+                    }
+                    className="rounded-sm border border-border bg-background p-1.5"
+                  >
+                    <option value="ACTIVE">Active</option>
+                    <option value="DISABLED">Disabled</option>
+                    <option value="LOCKED">Locked</option>
+                  </select>
+                </div>
+              ))}
+            </div>
+          </Panel>
+          <Panel
+            title="AUDIT LOG"
+            eyebrow="Latest durable events"
+            bodyClassName="max-h-[360px] overflow-auto p-3"
+          >
+            <div className="space-y-2">
+              {audits.map((event) => (
+                <div key={event.id} className="border-b border-border/60 pb-2 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="font-semibold text-primary">{event.action}</span>
+                    <StatusBadge tone={event.result === "SUCCESS" ? "success" : "critical"}>
+                      {event.result}
+                    </StatusBadge>
+                  </div>
+                  <div className="mt-1 text-muted-foreground">
+                    {event.role ?? "system"} · {event.userId ?? "anonymous"} ·{" "}
+                    {new Date(event.occurredAt).toLocaleString()}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        </div>
+      )}
     </div>
   );
 }

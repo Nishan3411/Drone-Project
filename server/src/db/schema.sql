@@ -6,8 +6,21 @@ CREATE TABLE IF NOT EXISTS users (
   role ENUM('observer','operator','commander','admin') NOT NULL DEFAULT 'observer',
   status ENUM('ACTIVE','DISABLED','LOCKED') NOT NULL DEFAULT 'ACTIVE',
   last_login_at DATETIME(3),
+  email_verified_at DATETIME(3),
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+);
+
+CREATE TABLE IF NOT EXISTS auth_challenges (
+  id CHAR(36) PRIMARY KEY,
+  user_id CHAR(36) NOT NULL,
+  purpose ENUM('EMAIL_VERIFICATION','PASSWORD_RESET') NOT NULL,
+  secret_hash CHAR(64) NOT NULL,
+  expires_at DATETIME(3) NOT NULL,
+  consumed_at DATETIME(3),
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_auth_challenge_lookup (user_id,purpose,expires_at,consumed_at)
 );
 
 CREATE TABLE IF NOT EXISTS auth_sessions (

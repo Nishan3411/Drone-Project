@@ -22,6 +22,66 @@ export class MySqlAuthRepository {
     return rows[0] ?? null;
   }
 
+  async findUserById(id: string) {
+    const [rows] = await this.pool.execute<UserRow[]>(
+      `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status
+       FROM users WHERE id=? LIMIT 1`,
+      [id],
+    );
+    return rows[0] ?? null;
+  }
+
+  async createChallenge(record: {
+    id: string;
+    userId: string;
+    purpose: "EMAIL_VERIFICATION" | "PASSWORD_RESET";
+    secretHash: string;
+    expiresAt: Date;
+  }) {
+    await this.pool.execute(
+      "UPDATE auth_challenges SET consumed_at=NOW(3) WHERE user_id=? AND purpose=? AND consumed_at IS NULL",
+      [record.userId, record.purpose],
+    );
+    await this.pool.execute(
+      "INSERT INTO auth_challenges (id,user_id,purpose,secret_hash,expires_at) VALUES (?,?,?,?,?)",
+      [record.id, record.userId, record.purpose, record.secretHash, record.expiresAt],
+    );
+  }
+
+  async consumeChallenge(userId: string, purpose: string, secretHash: string) {
+    const [result] = await this.pool.execute<import("mysql2/promise").ResultSetHeader>(
+      `UPDATE auth_challenges SET consumed_at=NOW(3)
+       WHERE user_id=? AND purpose=? AND secret_hash=? AND consumed_at IS NULL AND expires_at>NOW(3)`,
+      [userId, purpose, secretHash],
+    );
+    return result.affectedRows === 1;
+  }
+
+  async markEmailVerified(userId: string) {
+    await this.pool.execute("UPDATE users SET email_verified_at=NOW(3) WHERE id=?", [userId]);
+  }
+
+  async updatePassword(userId: string, passwordHash: string) {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute("UPDATE users SET password_hash=? WHERE id=?", [
+        passwordHash,
+        userId,
+      ]);
+      await connection.execute(
+        "UPDATE auth_sessions SET revoked_at=NOW(3) WHERE user_id=? AND revoked_at IS NULL",
+        [userId],
+      );
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   async createSession(id: string, userId: string, expiresAt: Date) {
     await this.pool.execute("INSERT INTO auth_sessions (id,user_id,expires_at) VALUES (?,?,?)", [
       id,

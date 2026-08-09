@@ -30,4 +30,19 @@ export const authService = {
       authToken.clear();
     }
   },
+  async requestPasswordReset(email: string) {
+    await apiRequest("/auth/password/forgot", { method: "POST", body: JSON.stringify({ email }) });
+  },
+  async resetPassword(email: string, code: string, password: string) {
+    await apiRequest("/auth/password/reset", {
+      method: "POST",
+      body: JSON.stringify({ email, code, password }),
+    });
+  },
+  async requestEmailVerification() {
+    await apiRequest("/auth/email/request", { method: "POST" });
+  },
+  async verifyEmail(code: string) {
+    await apiRequest("/auth/email/verify", { method: "POST", body: JSON.stringify({ code }) });
+  },
 };

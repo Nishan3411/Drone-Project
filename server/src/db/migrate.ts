@@ -34,6 +34,7 @@ const detectionColumns: Record<string, string> = {
 const userColumns: Record<string, string> = {
   status: "ENUM('ACTIVE','DISABLED','LOCKED') NOT NULL DEFAULT 'ACTIVE'",
   last_login_at: "DATETIME(3)",
+  email_verified_at: "DATETIME(3)",
 };
 for (const [column, definition] of Object.entries(userColumns)) {
   const [rows] = await connection.query<mysql.RowDataPacket[]>(
