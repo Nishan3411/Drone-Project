@@ -91,7 +91,11 @@ available only for the deterministic demo workflow and are always labelled as si
 ## Persistence verification status
 
 The schema, migrations, repositories, transactions, indexes, seed accounts, sessions, audit records,
-and restart-safe live read paths are implemented. A physical stop/start persistence test was **not
-verified on this workstation on 09 August 2026** because Docker is not installed and no MySQL server is
-listening on `127.0.0.1:3306`. Do not claim physical restart verification until MySQL is available and
+and restart-safe live read paths are implemented. Physical backend-restart persistence was **verified
+on this workstation on 09 August 2026** against MySQL 8 on `127.0.0.1:3306`. The test created a
+device-GPS-labelled test detection, confirmed it, created and advanced a supply mission to `DELIVERED`,
+confirmed delivery evidence and history in MySQL, restarted the backend process, and successfully
+retrieved the same delivered supply-mission ID, target, mission events, and audit records afterward.
+This verifies software/database persistence only; it does not verify real drone hardware or physical
+payload delivery. The successful test confirms that
 the migrate → seed → create workflow → backend restart → re-query procedure succeeds.

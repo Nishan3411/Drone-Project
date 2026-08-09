@@ -58,6 +58,12 @@ interface SupplyMissionRow extends RowDataPacket {
   failureReason: string | null;
 }
 
+function mysqlDate(value: unknown) {
+  const date = value instanceof Date ? value : new Date(String(value));
+  if (Number.isNaN(date.getTime())) throw new Error("INVALID_TIMESTAMP");
+  return date;
+}
+
 export class MySqlRescueWorkflowRepository {
   constructor(private readonly pool: Pool) {}
 
@@ -76,8 +82,8 @@ export class MySqlRescueWorkflowRepository {
         Number(record.confidence) * 100,
         Number(record.lat),
         Number(record.lng),
-        String(record.timestamp),
-        String(record.timestamp),
+        mysqlDate(record.timestamp),
+        mysqlDate(record.timestamp),
         JSON.stringify(record.bbox),
         "yolov10n",
         String(record.trackId),
@@ -86,7 +92,7 @@ export class MySqlRescueWorkflowRepository {
         Boolean(record.simulatedLocation),
         String(record.locationSource),
         record.accuracyMeters === null ? null : Number(record.accuracyMeters),
-        String(record.locationTimestamp),
+        mysqlDate(record.locationTimestamp),
         Boolean(record.operatorConfirmed),
         Number(record.classId),
         String(record.className),
@@ -98,7 +104,7 @@ export class MySqlRescueWorkflowRepository {
   async saveDecision(detectionId: string, decision: string, actorId: string, decidedAt: string) {
     await this.pool.execute(
       "UPDATE detections SET status=?,operator_decision=?,decided_by=?,decided_at=? WHERE id=?",
-      [decision, decision, actorId, decidedAt, detectionId],
+      [decision, decision, actorId, mysqlDate(decidedAt), detectionId],
     );
   }
 
@@ -147,10 +153,10 @@ export class MySqlRescueWorkflowRepository {
         Number(alert.latitude),
         Number(alert.longitude),
         String(alert.status),
-        String(alert.createdAt),
+        mysqlDate(alert.createdAt),
         String(alert.locationSource),
         alert.accuracyMeters === null ? null : Number(alert.accuracyMeters),
-        String(alert.locationTimestamp),
+        mysqlDate(alert.locationTimestamp),
         Boolean(alert.operatorConfirmed),
       ],
     );
@@ -211,10 +217,10 @@ export class MySqlRescueWorkflowRepository {
           Boolean(record.simulatedLocation),
           String(record.locationSource),
           record.accuracyMeters === null ? null : Number(record.accuracyMeters),
-          String(record.locationTimestamp),
+          mysqlDate(record.locationTimestamp),
           Boolean(record.operatorConfirmed),
           String(record.createdBy),
-          String(record.createdAt),
+          mysqlDate(record.createdAt),
         ],
       );
       await this.event(

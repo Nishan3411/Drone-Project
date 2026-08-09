@@ -79,11 +79,11 @@ export class MySqlAuthRepository {
   }
 
   async listAuditEvents(limit = 200) {
-    const [rows] = await this.pool.execute<RowDataPacket[]>(
+    const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT id,user_id AS userId,role,action,result,mission_id AS missionId,
-              target_id AS targetId,metadata,created_at AS createdAt
-       FROM audit_events ORDER BY created_at DESC LIMIT ?`,
-      [limit],
+              target_id AS targetId,metadata,occurred_at AS occurredAt
+       FROM audit_events ORDER BY occurred_at DESC LIMIT ${safeLimit}`,
     );
     return rows;
   }
