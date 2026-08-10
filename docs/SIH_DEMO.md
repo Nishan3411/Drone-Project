@@ -1,5 +1,14 @@
 # AegisDrone AI — SIH Demo Runbook
 
+## Test environment isolation
+
+Unit and API tests use `vitest.config.ts`, which forces deterministic DEMO mode before application
+modules load and disables email/webhook integrations. These tests never inherit `DATA_MODE`, Resend
+credentials, ports, or database settings from the developer's `.env` file. MySQL integration tests use
+the separate `vitest.mysql.config.ts` and are the only automated tests allowed to connect to the
+explicitly configured local database. Playwright uses isolated ports (`4100` API and `8180` frontend)
+with DEMO mode and no external email provider, so it cannot reuse a running LIVE development server.
+
 ## Local startup
 
 1. Copy `.env.example` to `.env` and keep `DATA_MODE=demo`.
@@ -120,3 +129,17 @@ retrieved the same delivered supply-mission ID, target, mission events, and audi
 This verifies software/database persistence only; it does not verify real drone hardware or physical
 payload delivery. The successful test confirms that
 the migrate → seed → create workflow → backend restart → re-query procedure succeeds.
+# Phase 3: persisted live alert lifecycle
+
+Verified rescue detections now create authoritative alerts with the lifecycle `CREATED → ACKNOWLEDGED → ASSIGNED → IN_PROGRESS → RESOLVED`. Commander-only escalation and cancellation branches are also supported. Live-mode creation and each transition persist the alert, mission event, and audit record in one MySQL transaction; transitions lock the alert row to prevent duplicate concurrent updates.
+
+Operators can acknowledge, start, and resolve alerts assigned to them. Commanders can acknowledge, assign active verified mission members, start/resolve with override authority, escalate, or cancel. Observers and administrators have read-only access; the administrator dashboard receives lifecycle updates through Socket.IO.
+
+Run `npm run db:migrate` before starting a live backend. Verification commands are `npm test`, `npm run test:mysql`, `npm run test:e2e`, `npm run typecheck`, `npm run typecheck:server`, and `npm run build`.
+# Phase 4: live mission management and waypoint persistence
+
+Verified in-progress alerts can now create traceable response missions. Missions use the server-owned lifecycle `DRAFT → PENDING → AUTHORIZED → DISPATCHED → IN_PROGRESS → COMPLETED`, with terminal `FAILED` and `CANCELLED` branches. Physical dispatch remains blocked with `DRONE_NOT_CONNECTED` until a real drone provider is installed.
+
+Mission creation, assignment, lifecycle transitions, waypoint CRUD/resequencing, route validation, mission events, and audit records are transactional in MySQL. Route validation enforces 2–50 waypoints, finite coordinates, 1–120 metre altitude, a 100 km route limit, and a clearly labelled simulated regional geofence. Authorized routes are locked.
+
+The Alert Center creates response missions and the Mission Planner loads persisted missions and waypoints, draws the authoritative planned route, validates it on the server, submits it for review, and supports commander assignment/authorization. Administrators receive read-only mission monitoring.

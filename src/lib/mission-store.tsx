@@ -30,6 +30,8 @@ import { payloadService } from "@/services/api/payload-service";
 import { commandService } from "@/services/api/command-service";
 import type { RescueDetection } from "@/features/rescue-detection/types";
 import { rescueSupplyService } from "@/services/api/rescue-supply-service";
+import { alertService } from "@/services/api/alert-service";
+import { apiRequest } from "@/services/api/api-client";
 
 const resources = mockMissionResources;
 
@@ -82,7 +84,7 @@ const UNAVAILABLE_TELEMETRY: Telemetry = Object.fromEntries(
 ) as unknown as Telemetry;
 
 interface MissionContextValue {
-  sourceMode: "demo" | "live";
+  sourceMode: "demo" | "simulator" | "live";
   mission: { id: string; type: string; operationArea: string };
   drone: { id: string };
   operator: typeof resources.operator;
@@ -103,7 +105,7 @@ interface MissionContextValue {
   selectedTarget: Detection | undefined;
   alerts: AlertItem[];
   pushAlert: (a: Omit<AlertItem, "id" | "time" | "mission">) => void;
-  acknowledgeAlert: (id: string) => void;
+  acknowledgeAlert: (id: string) => Promise<void>;
   upsertRescueDetection: (detection: RescueDetection, location: RescueLocation) => void;
   recordRescueDecision: (detection: RescueDetection, decision: string) => void;
   confirmRescueTarget: (detection: RescueDetection, location: RescueLocation) => void;
@@ -123,7 +125,7 @@ interface MissionContextValue {
   resetAuth: () => void;
   demoMode: boolean;
   setDemoMode: (v: boolean) => void;
-  resetDemo: () => void;
+  resetDemo: () => Promise<void>;
   cloudConnected: boolean;
   setCloudConnected: (v: boolean) => void;
   utcTime: string;
@@ -311,13 +313,18 @@ export function MissionProvider({ children }: { children: ReactNode }) {
           .then((targets) => setVerifiedRescueTargets(targets.map(normalizeRescueTarget)))
           .catch(() => undefined);
       },
+      onAlert: () => {
+        void alertService
+          .list(resources.mission.id)
+          .then(setAlerts)
+          .catch(() => undefined);
+      },
     });
   }, [demoMode]);
 
-  const acknowledgeAlert = useCallback((id: string) => {
-    setAlerts((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, status: "ACKNOWLEDGED" as const } : a)),
-    );
+  const acknowledgeAlert = useCallback(async (id: string) => {
+    await alertService.acknowledge(id);
+    setAlerts(await alertService.list(resources.mission.id));
   }, []);
 
   const upsertRescueDetection = useCallback(
@@ -398,7 +405,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
         message: `Person detected and operator verified. Confidence ${target.confidence.toFixed(1)}%. ${location.source === "simulated" ? "SIMULATED LOCATION." : `DEVICE LOCATION (±${Math.round(location.accuracyMeters ?? 0)} m).`}`,
         category: "Detection",
         coords: `${location.lat.toFixed(4)} N, ${location.lng.toFixed(4)} E`,
-        status: "ACTIVE",
+        status: "CREATED",
         rescueTargetId: target.id,
       });
     },
@@ -538,9 +545,11 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   );
 
   const hydrateRescueWorkflow = useCallback(async () => {
-    const targets = (await rescueSupplyService.list(resources.mission.id)).map(
-      normalizeRescueTarget,
-    );
+    const [targetRecords, authoritativeAlerts] = await Promise.all([
+      rescueSupplyService.list(resources.mission.id),
+      alertService.list(resources.mission.id),
+    ]);
+    const targets = targetRecords.map(normalizeRescueTarget);
     setVerifiedRescueTargets((current) =>
       targets.map((remote) => {
         const local = current.find((item) => item.id === remote.id);
@@ -557,24 +566,14 @@ export function MissionProvider({ children }: { children: ReactNode }) {
         };
       }),
     );
-    setAlerts((current) => {
-      const existingTargetIds = new Set(current.map((alert) => alert.rescueTargetId));
-      const restored: AlertItem[] = targets
-        .filter((target) => !existingTargetIds.has(target.id))
-        .map((target, index) => ({
-          id: `ALR-RESCUE-${index + 1}`,
-          time: fmtClock(new Date()),
-          severity: "CRITICAL",
-          title: "RESCUE ALERT - OPERATOR VERIFIED",
-          message: `Person detected and operator verified. Confidence ${target.confidence.toFixed(1)}%. ${target.simulatedLocation ? "SIMULATED LOCATION." : `${target.locationSource.replaceAll("_", " ").toUpperCase()} LOCATION.`}`,
-          category: "Detection",
-          mission: resources.mission.id,
-          coords: `${target.lat.toFixed(4)} N, ${target.lng.toFixed(4)} E`,
-          status: target.status === "DELIVERED" ? "RESOLVED" : "ACTIVE",
-          rescueTargetId: target.id,
-        }));
-      return [...restored, ...current];
-    });
+    setAlerts(
+      authoritativeAlerts.map((alert) => {
+        const rescueTargetId = targets.find(
+          (target) => target.detectionId === alert.detectionId,
+        )?.id;
+        return { ...alert, ...(rescueTargetId ? { rescueTargetId } : {}) };
+      }),
+    );
   }, []);
 
   const advanceAuth = useCallback(() => setAuthStageIndex((i) => Math.min(i + 1, 5)), []);
@@ -585,7 +584,8 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  const resetDemo = useCallback(() => {
+  const resetDemo = useCallback(async () => {
+    await apiRequest("/demo/reset", { method: "POST" });
     resetDemoRandom();
     const snapshot = {
       telemetry: INITIAL_TELEMETRY,
@@ -631,7 +631,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
           message: error instanceof Error ? error.message : "Server authorization failed",
           category: "Payload",
           coords: `${target.lat.toFixed(4)}° N, ${target.lng.toFixed(4)}° E`,
-          status: "ACTIVE",
+          status: "CREATED",
         });
         return;
       }
@@ -656,7 +656,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   );
 
   const value: MissionContextValue = {
-    sourceMode: demoMode ? "demo" : "live",
+    sourceMode: runtimeConfig.defaultDataMode,
     mission: resources.mission,
     drone: resources.drone,
     operator: resources.operator,

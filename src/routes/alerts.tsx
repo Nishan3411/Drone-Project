@@ -5,6 +5,8 @@ import { severityMeta } from "@/components/aegis/alert-timeline";
 import { useMission } from "@/lib/mission-store";
 import type { AlertItem, RescuePayloadKind } from "@/lib/mission-types";
 import { cn } from "@/lib/utils";
+import { alertService } from "@/services/api/alert-service";
+import { missionService } from "@/services/api/mission-service";
 import { useAuth } from "@/lib/auth-context";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
@@ -43,13 +45,19 @@ const FILTERS = [
   "System",
   "Payload",
   "Navigation",
+  "Created",
+  "Acknowledged",
+  "Assigned",
+  "In Progress",
+  "Resolved",
+  "Escalated",
+  "Cancelled",
 ] as const;
 
 function AlertsPage() {
   const { user } = useAuth();
   const {
     alerts,
-    acknowledgeAlert,
     verifiedRescueTargets,
     createRescueSupplyMission,
     authorizeRescueDelivery,
@@ -63,6 +71,8 @@ function AlertsPage() {
   const [quantity, setQuantity] = useState(1);
   const [workflowBusy, setWorkflowBusy] = useState(false);
   const [workflowError, setWorkflowError] = useState<string>();
+  const [resolutionNote, setResolutionNote] = useState("");
+  const [actionReason, setActionReason] = useState("");
   const rescueTarget = useMemo(
     () => verifiedRescueTargets.find((target) => target.id === open?.rescueTargetId),
     [open?.rescueTargetId, verifiedRescueTargets],
@@ -93,17 +103,50 @@ function AlertsPage() {
     }
   };
 
+  const runAlertAction = async (action: () => Promise<AlertItem>) => {
+    setWorkflowBusy(true);
+    setWorkflowError(undefined);
+    try {
+      const updated = await action();
+      await hydrateRescueWorkflow();
+      setOpen((current) => {
+        const rescueTargetId = current?.rescueTargetId ?? updated.rescueTargetId;
+        return { ...updated, ...(rescueTargetId ? { rescueTargetId } : {}) };
+      });
+    } catch (error) {
+      setWorkflowError(
+        error instanceof Error ? error.message : "Unable to update alert. Please try again.",
+      );
+      await hydrateRescueWorkflow().catch(() => undefined);
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
+
   const rows = alerts.filter((a) => {
     if (filter === "All") return true;
     if (filter === "Critical") return a.severity === "CRITICAL" || a.severity === "HIGH";
     if (filter === "Warning") return a.severity === "WARNING";
+    const statusFilter = filter.toUpperCase().replaceAll(" ", "_");
+    if (
+      [
+        "CREATED",
+        "ACKNOWLEDGED",
+        "ASSIGNED",
+        "IN_PROGRESS",
+        "RESOLVED",
+        "ESCALATED",
+        "CANCELLED",
+      ].includes(statusFilter)
+    )
+      return a.status === statusFilter;
     return a.category === filter;
   });
 
   const metrics = [
     {
       label: "Active alerts",
-      value: alerts.filter((a) => a.status === "ACTIVE").length,
+      value: alerts.filter((a) => !["RESOLVED", "CANCELLED"].includes(a.status)).length,
       icon: BellRing,
       tone: "text-primary",
     },
@@ -176,13 +219,20 @@ function AlertsPage() {
         <table className="w-full text-left text-[12px]">
           <thead>
             <tr className="border-b border-border text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-              {["Time", "Severity", "Event", "Mission", "Coordinates", "Status", "Action"].map(
-                (h) => (
-                  <th key={h} className="px-4 py-2 font-semibold">
-                    {h}
-                  </th>
-                ),
-              )}
+              {[
+                "Time",
+                "Severity",
+                "Event",
+                "Confidence / Activity",
+                "Assigned",
+                "Updated",
+                "Status",
+                "Action",
+              ].map((h) => (
+                <th key={h} className="px-4 py-2 font-semibold">
+                  {h}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -204,12 +254,20 @@ function AlertsPage() {
                     <div className="font-semibold">{a.title}</div>
                     <div className="text-[11px] text-muted-foreground">{a.message}</div>
                   </td>
-                  <td className="num px-4 py-2 text-muted-foreground">{a.mission}</td>
-                  <td className="num px-4 py-2 text-muted-foreground">{a.coords}</td>
+                  <td className="px-4 py-2 text-muted-foreground">
+                    {a.confidence == null ? "—" : `${Number(a.confidence).toFixed(1)}%`}
+                    <div>{a.activity ?? "No activity label"}</div>
+                  </td>
+                  <td className="px-4 py-2 text-muted-foreground">
+                    {a.assignedToName ?? "Unassigned"}
+                  </td>
+                  <td className="num px-4 py-2 text-muted-foreground">
+                    {new Date(a.updatedAt ?? a.createdAt ?? Date.now()).toLocaleString()}
+                  </td>
                   <td className="px-4 py-2">
                     <StatusBadge
                       tone={
-                        a.status === "ACTIVE"
+                        a.status === "CREATED"
                           ? "warning"
                           : a.status === "RESOLVED"
                             ? "success"
@@ -250,6 +308,37 @@ function AlertsPage() {
                 <DataRow label="Mission" value={open.mission} />
                 <DataRow label="Coordinates" value={open.coords} tone="primary" />
                 <DataRow label="Status" value={open.status} />
+                <DataRow label="Assigned operator" value={open.assignedToName ?? "Not assigned"} />
+              </div>
+              <div className="mt-4 rounded-sm border border-border bg-elevated/40 p-3">
+                <div className="label-xs mb-2">Alert timeline</div>
+                {[
+                  ["Alert created", open.createdAt],
+                  ["Acknowledged", open.acknowledgedAt],
+                  [
+                    open.assignedToName ? `Assigned to ${open.assignedToName}` : "Assigned",
+                    open.assignedAt,
+                  ],
+                  ["Response started", open.startedAt],
+                  ["Escalated", open.escalatedAt],
+                  ["Resolved", open.resolvedAt],
+                  ["Cancelled", open.cancelledAt],
+                ]
+                  .filter((entry) => entry[1])
+                  .map(([label, timestamp]) => (
+                    <div
+                      key={String(label)}
+                      className="flex justify-between border-b border-border/50 py-1.5 text-[11px] last:border-0"
+                    >
+                      <span>{label}</span>
+                      <span className="num text-muted-foreground">
+                        {new Date(String(timestamp)).toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                {open.resolutionNote && (
+                  <p className="mt-2 text-[11px] text-success">Resolution: {open.resolutionNote}</p>
+                )}
               </div>
               <div className="mt-4 rounded-sm border border-border bg-elevated/50 p-3 text-[11px] text-muted-foreground">
                 Recommended response: verify onboard track continuity, confirm the drone remains
@@ -409,42 +498,39 @@ function AlertsPage() {
                       )}
                     </>
                   )}
-                  {rescueTarget.status === "PENDING" &&
-                    (user?.role === "commander" || user?.role === "admin") && (
-                      <button
-                        disabled={workflowBusy || rescueTarget.confidence < 90}
-                        onClick={() =>
-                          void runWorkflow(() => authorizeRescueDelivery(rescueTarget.id))
-                        }
-                        className="flex w-full items-center justify-center gap-2 rounded-sm border border-warning/50 bg-warning/12 py-2 text-[11px] font-bold uppercase tracking-wider text-warning disabled:opacity-50"
-                      >
-                        <Truck className="size-4" /> Authorize Simulated Delivery
-                      </button>
-                    )}
-                  {rescueTarget.status === "AUTHORIZED" &&
-                    (user?.role === "commander" || user?.role === "admin") && (
-                      <button
-                        disabled={workflowBusy}
-                        onClick={() =>
-                          void runWorkflow(() => dispatchRescueDelivery(rescueTarget.id))
-                        }
-                        className="flex w-full items-center justify-center gap-2 rounded-sm border border-warning/50 bg-warning/12 py-2 text-[11px] font-bold uppercase tracking-wider text-warning disabled:opacity-50"
-                      >
-                        <Truck className="size-4" /> Dispatch Supply — Simulation
-                      </button>
-                    )}
-                  {rescueTarget.status === "DISPATCHED" &&
-                    (user?.role === "commander" || user?.role === "admin") && (
-                      <button
-                        disabled={workflowBusy}
-                        onClick={() =>
-                          void runWorkflow(() => completeRescueDelivery(rescueTarget.id))
-                        }
-                        className="flex w-full items-center justify-center gap-2 rounded-sm border border-success/50 bg-success/12 py-2 text-[11px] font-bold uppercase tracking-wider text-success disabled:opacity-50"
-                      >
-                        Confirm Simulated Delivery
-                      </button>
-                    )}
+                  {rescueTarget.status === "PENDING" && user?.role === "commander" && (
+                    <button
+                      disabled={workflowBusy || rescueTarget.confidence < 90}
+                      onClick={() =>
+                        void runWorkflow(() => authorizeRescueDelivery(rescueTarget.id))
+                      }
+                      className="flex w-full items-center justify-center gap-2 rounded-sm border border-warning/50 bg-warning/12 py-2 text-[11px] font-bold uppercase tracking-wider text-warning disabled:opacity-50"
+                    >
+                      <Truck className="size-4" /> Authorize Simulated Delivery
+                    </button>
+                  )}
+                  {rescueTarget.status === "AUTHORIZED" && user?.role === "commander" && (
+                    <button
+                      disabled={workflowBusy}
+                      onClick={() =>
+                        void runWorkflow(() => dispatchRescueDelivery(rescueTarget.id))
+                      }
+                      className="flex w-full items-center justify-center gap-2 rounded-sm border border-warning/50 bg-warning/12 py-2 text-[11px] font-bold uppercase tracking-wider text-warning disabled:opacity-50"
+                    >
+                      <Truck className="size-4" /> Dispatch Supply — Simulation
+                    </button>
+                  )}
+                  {rescueTarget.status === "DISPATCHED" && user?.role === "commander" && (
+                    <button
+                      disabled={workflowBusy}
+                      onClick={() =>
+                        void runWorkflow(() => completeRescueDelivery(rescueTarget.id))
+                      }
+                      className="flex w-full items-center justify-center gap-2 rounded-sm border border-success/50 bg-success/12 py-2 text-[11px] font-bold uppercase tracking-wider text-success disabled:opacity-50"
+                    >
+                      Confirm Simulated Delivery
+                    </button>
+                  )}
                   {rescueTarget.status === "DELIVERED" && (
                     <div className="rounded-sm border border-success/40 bg-success/10 p-2 text-center text-[11px] font-bold text-success">
                       SIMULATED DELIVERY CONFIRMED
@@ -457,15 +543,114 @@ function AlertsPage() {
                   )}
                 </div>
               )}
-              <button
-                onClick={() => {
-                  acknowledgeAlert(open.id);
-                  setOpen(null);
-                }}
-                className="mt-4 w-full rounded-sm border border-primary/40 bg-primary/12 py-2 text-[12px] font-bold uppercase tracking-widest text-primary"
-              >
-                Acknowledge alert
-              </button>
+              <div className="mt-4 space-y-2">
+                {open.status === "CREATED" &&
+                  ["operator", "commander"].includes(user?.role ?? "") && (
+                    <button
+                      disabled={workflowBusy}
+                      onClick={() => void runAlertAction(() => alertService.acknowledge(open.id))}
+                      className="w-full rounded-sm border border-primary/40 bg-primary/12 py-2 text-[12px] font-bold uppercase tracking-widest text-primary"
+                    >
+                      Acknowledge alert
+                    </button>
+                  )}
+                {open.status === "ACKNOWLEDGED" && user?.role === "commander" && (
+                  <button
+                    disabled={workflowBusy}
+                    onClick={() => void runAlertAction(() => alertService.assign(open.id, user.id))}
+                    className="w-full rounded-sm border border-primary/40 bg-primary/12 py-2 text-[12px] font-bold uppercase tracking-widest text-primary"
+                  >
+                    Assign to me
+                  </button>
+                )}
+                {open.status === "ASSIGNED" &&
+                  ["operator", "commander"].includes(user?.role ?? "") && (
+                    <button
+                      disabled={workflowBusy}
+                      onClick={() => void runAlertAction(() => alertService.start(open.id))}
+                      className="w-full rounded-sm border border-warning/40 bg-warning/10 py-2 text-[12px] font-bold uppercase tracking-widest text-warning"
+                    >
+                      Start response
+                    </button>
+                  )}
+                {open.status === "IN_PROGRESS" &&
+                  ["operator", "commander"].includes(user?.role ?? "") && (
+                    <>
+                      <button
+                        disabled={workflowBusy}
+                        onClick={() =>
+                          void runWorkflow(async () => {
+                            const mission = await missionService.create({
+                              alertId: open.id,
+                              name: `Rescue response ${open.id}`,
+                              type: "RESCUE_SUPPLY",
+                              operationArea: open.coords,
+                              priority: open.severity === "CRITICAL" ? "CRITICAL" : "HIGH",
+                            });
+                            setWorkflowError(
+                              `Mission ${mission.id} created. Open Map & Navigation to plan the route.`,
+                            );
+                          })
+                        }
+                        className="w-full rounded-sm border border-primary/40 bg-primary/10 py-2 text-[11px] font-bold uppercase text-primary"
+                      >
+                        Create response mission
+                      </button>
+                      <textarea
+                        aria-label="Resolution note"
+                        value={resolutionNote}
+                        onChange={(event) => setResolutionNote(event.target.value)}
+                        placeholder="Describe the verified resolution (minimum 10 characters)"
+                        className="min-h-20 w-full rounded-sm border border-border bg-background p-2 text-xs"
+                      />
+                      <button
+                        disabled={workflowBusy || resolutionNote.trim().length < 10}
+                        onClick={() =>
+                          void runAlertAction(() => alertService.resolve(open.id, resolutionNote))
+                        }
+                        className="w-full rounded-sm border border-success/40 bg-success/10 py-2 text-[12px] font-bold uppercase tracking-widest text-success disabled:opacity-40"
+                      >
+                        Resolve alert
+                      </button>
+                    </>
+                  )}
+                {user?.role === "commander" && !["RESOLVED", "CANCELLED"].includes(open.status) && (
+                  <div className="space-y-2">
+                    <textarea
+                      aria-label="Escalation or cancellation reason"
+                      value={actionReason}
+                      onChange={(event) => setActionReason(event.target.value)}
+                      placeholder="Operational reason (minimum 10 characters)"
+                      className="min-h-16 w-full rounded-sm border border-border bg-background p-2 text-xs"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        disabled={workflowBusy || actionReason.trim().length < 10}
+                        onClick={() =>
+                          void runAlertAction(() => alertService.escalate(open.id, actionReason))
+                        }
+                        className="rounded-sm border border-destructive/40 py-2 text-[11px] font-bold uppercase text-destructive disabled:opacity-40"
+                      >
+                        Escalate
+                      </button>
+                      <button
+                        disabled={workflowBusy || actionReason.trim().length < 10}
+                        onClick={() =>
+                          void runAlertAction(() => alertService.cancel(open.id, actionReason))
+                        }
+                        className="rounded-sm border border-warning/40 py-2 text-[11px] font-bold uppercase text-warning disabled:opacity-40"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+              {workflowError && (
+                <p role="alert" className="mt-2 text-[11px] text-destructive">
+                  {workflowError}
+                </p>
+              )}
             </>
           )}
         </SheetContent>

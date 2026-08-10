@@ -205,10 +205,8 @@ Create a desktop-first responsive mission-control application.
 
 Structure:
 
-LEFT SIDEBAR
-+
-TOP COMMAND BAR
-+
+LEFT SIDEBAR +
+TOP COMMAND BAR +
 MAIN OPERATIONAL WORKSPACE
 
 Sidebar width approximately 240px expanded.
@@ -1112,16 +1110,6 @@ If any answer is no, redesign that section.
 Prioritize exceptional visual hierarchy, usability, consistency, operational credibility, and presentation quality over adding unnecessary features.
 
 The final result should feel like a polished prototype of a real Autonomous Drone Mission Intelligence Platform, not simply another React dashboard.
-
-This project was built with [Lovable](https://lovable.dev).
-
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/ffa8557c-da09-4fef-9ba5-c9a9c6f279e9).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
 
 ## Development
 

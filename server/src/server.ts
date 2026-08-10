@@ -4,6 +4,7 @@ import { createApp } from "./app";
 import { env } from "./config/env";
 import { registerMissionSocket } from "./sockets/mission-socket";
 import { authenticateSocket } from "./services/auth-session";
+import { initializeDroneRuntime } from "./services/drone-runtime";
 
 const app = createApp();
 const httpServer = createServer(app);
@@ -11,9 +12,16 @@ const io = new Server(httpServer, { cors: { origin: env.CLIENT_URL, credentials:
 app.set("io", io);
 io.use(authenticateSocket);
 registerMissionSocket(io);
+void initializeDroneRuntime(io).catch((error) => {
+  console.error("Drone runtime initialization failed", error);
+  process.exitCode = 1;
+  httpServer.close();
+});
 
 httpServer.listen(env.PORT, () => {
-  console.log(`Aegis API listening on http://localhost:${env.PORT} (${env.DATA_MODE} mode)`);
+  console.log(
+    `Aegis API listening on http://localhost:${env.PORT} (${env.CONFIGURED_DATA_MODE} mode, ${env.DRONE_PROVIDER} drone provider)`,
+  );
 });
 
 function shutdown(signal: string) {

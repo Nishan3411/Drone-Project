@@ -1,7 +1,11 @@
 declare global {
   namespace Express {
     interface Request {
-      actor?: { id: string; role: "operator" | "commander" | "observer" | "admin"; sid: string };
+      actor?: {
+        id: string;
+        role: "unassigned" | "operator" | "commander" | "observer" | "admin";
+        sid: string;
+      };
     }
   }
 }

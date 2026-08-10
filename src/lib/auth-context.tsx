@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { authService, type AuthUser } from "@/services/api/auth-service";
 import { authToken } from "@/services/api/api-client";
 
@@ -16,15 +16,22 @@ function storedUser() {
 interface AuthContextValue {
   user: AuthUser | null;
   authenticated: boolean;
-  login(email: string, password: string): Promise<void>;
-  demoLogin(): Promise<void>;
+  ready: boolean;
+  login(email: string, password: string): Promise<AuthUser>;
+  demoLogin(): Promise<AuthUser>;
   logout(): Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(storedUser);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    setUser(storedUser());
+    setReady(true);
+  }, []);
 
   const save = (next: AuthUser) => {
     window.sessionStorage.setItem(USER_KEY, JSON.stringify(next));
@@ -34,12 +41,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
+      ready,
       authenticated: Boolean(user && authToken.get()),
       async login(email, password) {
-        save(await authService.login(email, password));
+        const next = await authService.login(email, password);
+        save(next);
+        return next;
       },
       async demoLogin() {
-        save(await authService.demoLogin());
+        const next = await authService.demoLogin();
+        save(next);
+        return next;
       },
       async logout() {
         try {
@@ -50,7 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
     }),
-    [user],
+    [ready, user],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

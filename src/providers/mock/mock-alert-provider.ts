@@ -8,7 +8,7 @@ const ALERT_POOL = [
     message: "TGT-0842 re-locked by edge tracker",
     category: "Detection",
     coords: "23.0225° N, 72.5714° E",
-    status: "ACTIVE",
+    status: "CREATED",
   },
   {
     severity: "WARNING",
@@ -16,7 +16,7 @@ const ALERT_POOL = [
     message: "Gust exceeded 9.5 m/s at 84 m AGL",
     category: "System",
     coords: "23.0201° N, 72.5683° E",
-    status: "ACTIVE",
+    status: "CREATED",
   },
   {
     severity: "INFO",

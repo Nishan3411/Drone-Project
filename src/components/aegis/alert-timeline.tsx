@@ -82,7 +82,7 @@ export function AlertRow({
         <div className="truncate text-[12px] font-semibold text-foreground">{alert.title}</div>
         <div className="truncate text-[11px] text-muted-foreground">{alert.message}</div>
       </div>
-      {alert.status === "ACTIVE" && (
+      {!["RESOLVED", "CANCELLED"].includes(alert.status) && (
         <span className="mt-1 size-1.5 shrink-0 rounded-full bg-destructive animate-[pulse-live_2s_ease-in-out_infinite]" />
       )}
     </button>
@@ -98,7 +98,7 @@ export function AlertTimeline({ className }: { className?: string | undefined })
       className={className}
       action={
         <span className="num text-[11px] text-muted-foreground">
-          {alerts.filter((a) => a.status === "ACTIVE").length} active
+          {alerts.filter((a) => !["RESOLVED", "CANCELLED"].includes(a.status)).length} active
         </span>
       }
       bodyClassName="min-h-0 flex-1 divide-y divide-border overflow-y-auto"

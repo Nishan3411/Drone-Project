@@ -20,8 +20,12 @@ const modelClassIds: Record<RescueObjectClass, number> = {
   cat: 15,
   dog: 16,
   horse: 17,
+  sheep: 18,
   cow: 19,
   elephant: 20,
+  bear: 21,
+  zebra: 22,
+  giraffe: 23,
 };
 
 const input = (objectType: RescueObjectClass = "person", id = "DET-TEST") => ({

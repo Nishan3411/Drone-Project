@@ -7,8 +7,25 @@ interface UserRow extends RowDataPacket {
   passwordHash: string;
   displayName: string;
   role: Role;
-  status: "PENDING_VERIFICATION" | "PENDING_APPROVAL" | "ACTIVE" | "DISABLED" | "LOCKED";
+  status:
+    | "PENDING_EMAIL_VERIFICATION"
+    | "EMAIL_VERIFIED"
+    | "ACTIVE"
+    | "SUSPENDED"
+    | "DISABLED"
+    | "LOCKED";
   emailVerifiedAt: Date | null;
+  mustChangePassword: boolean;
+}
+
+export class UserDeletionError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 export class MySqlAuthRepository {
@@ -16,7 +33,7 @@ export class MySqlAuthRepository {
 
   async findUserByEmail(email: string) {
     const [rows] = await this.pool.execute<UserRow[]>(
-      `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status,email_verified_at AS emailVerifiedAt
+      `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status,email_verified_at AS emailVerifiedAt,must_change_password AS mustChangePassword
        FROM users WHERE email=? LIMIT 1`,
       [email],
     );
@@ -25,7 +42,7 @@ export class MySqlAuthRepository {
 
   async findUserById(id: string) {
     const [rows] = await this.pool.execute<UserRow[]>(
-      `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status,email_verified_at AS emailVerifiedAt
+      `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status,email_verified_at AS emailVerifiedAt,must_change_password AS mustChangePassword
        FROM users WHERE id=? LIMIT 1`,
       [id],
     );
@@ -37,12 +54,12 @@ export class MySqlAuthRepository {
     email: string;
     displayName: string;
     passwordHash: string;
-    role: Exclude<Role, "admin">;
+    createdBy?: string;
   }) {
     await this.pool.execute(
-      `INSERT INTO users (id,email,password_hash,display_name,role,status)
-       VALUES (?,?,?,?,?,'PENDING_VERIFICATION')`,
-      [record.id, record.email, record.passwordHash, record.displayName, record.role],
+      `INSERT INTO users (id,email,password_hash,display_name,role,status,must_change_password,created_by)
+       VALUES (?,?,?,?,'unassigned','PENDING_EMAIL_VERIFICATION',TRUE,?)`,
+      [record.id, record.email, record.passwordHash, record.displayName, record.createdBy ?? null],
     );
     return this.findUserById(record.id);
   }
@@ -64,18 +81,99 @@ export class MySqlAuthRepository {
     );
   }
 
-  async consumeChallenge(userId: string, purpose: string, secretHash: string) {
-    const [result] = await this.pool.execute<import("mysql2/promise").ResultSetHeader>(
-      `UPDATE auth_challenges SET consumed_at=NOW(3)
-       WHERE user_id=? AND purpose=? AND secret_hash=? AND consumed_at IS NULL AND expires_at>NOW(3)`,
-      [userId, purpose, secretHash],
+  async verifyChallenge(userId: string, purpose: string, secretHash: string, maxAttempts: number) {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT id,secret_hash AS secretHash,expires_at AS expiresAt,attempt_count AS attemptCount
+       FROM auth_challenges WHERE user_id=? AND purpose=? AND consumed_at IS NULL
+       ORDER BY created_at DESC LIMIT 1`,
+      [userId, purpose],
     );
-    return result.affectedRows === 1;
+    const challenge = rows[0];
+    if (!challenge) return "INVALID" as const;
+    if (new Date(challenge.expiresAt).getTime() <= Date.now()) return "EXPIRED" as const;
+    if (Number(challenge.attemptCount) >= maxAttempts) return "LOCKED" as const;
+    if (challenge.secretHash !== secretHash) {
+      await this.pool.execute(
+        "UPDATE auth_challenges SET attempt_count=attempt_count+1,last_attempt_at=NOW(3) WHERE id=?",
+        [challenge.id],
+      );
+      return Number(challenge.attemptCount) + 1 >= maxAttempts
+        ? ("LOCKED" as const)
+        : ("INVALID" as const);
+    }
+    await this.pool.execute(
+      "UPDATE auth_challenges SET consumed_at=NOW(3) WHERE id=? AND consumed_at IS NULL",
+      [challenge.id],
+    );
+    return "VERIFIED" as const;
+  }
+
+  async verifyEmailChallenge(userId: string, secretHash: string, maxAttempts: number) {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute<RowDataPacket[]>(
+        `SELECT id,secret_hash AS secretHash,expires_at AS expiresAt,attempt_count AS attemptCount
+         FROM auth_challenges WHERE user_id=? AND purpose='EMAIL_VERIFICATION' AND consumed_at IS NULL
+         ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+        [userId],
+      );
+      const challenge = rows[0];
+      if (!challenge) {
+        await connection.rollback();
+        return "INVALID" as const;
+      }
+      if (new Date(challenge.expiresAt).getTime() <= Date.now()) {
+        await connection.rollback();
+        return "EXPIRED" as const;
+      }
+      if (Number(challenge.attemptCount) >= maxAttempts) {
+        await connection.rollback();
+        return "LOCKED" as const;
+      }
+      if (challenge.secretHash !== secretHash) {
+        await connection.execute(
+          "UPDATE auth_challenges SET attempt_count=attempt_count+1,last_attempt_at=NOW(3) WHERE id=?",
+          [challenge.id],
+        );
+        await connection.commit();
+        return Number(challenge.attemptCount) + 1 >= maxAttempts
+          ? ("LOCKED" as const)
+          : ("INVALID" as const);
+      }
+      await connection.execute(
+        "UPDATE auth_challenges SET consumed_at=NOW(3),attempt_count=0 WHERE id=?",
+        [challenge.id],
+      );
+      const [updated] = await connection.execute<import("mysql2/promise").ResultSetHeader>(
+        "UPDATE users SET email_verified_at=NOW(3),status='EMAIL_VERIFIED' WHERE id=? AND status='PENDING_EMAIL_VERIFICATION'",
+        [userId],
+      );
+      if (updated.affectedRows !== 1) {
+        await connection.rollback();
+        return "ALREADY_VERIFIED" as const;
+      }
+      await connection.commit();
+      return "VERIFIED" as const;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async challengeCountSince(userId: string, purpose: string, since: Date) {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      "SELECT COUNT(*) AS count FROM auth_challenges WHERE user_id=? AND purpose=? AND created_at>=?",
+      [userId, purpose, since],
+    );
+    return Number(rows[0]?.count ?? 0);
   }
 
   async markEmailVerified(userId: string) {
     await this.pool.execute(
-      "UPDATE users SET email_verified_at=NOW(3),status='PENDING_APPROVAL' WHERE id=? AND status='PENDING_VERIFICATION'",
+      "UPDATE users SET email_verified_at=NOW(3),status='EMAIL_VERIFIED' WHERE id=? AND status='PENDING_EMAIL_VERIFICATION'",
       [userId],
     );
   }
@@ -84,10 +182,10 @@ export class MySqlAuthRepository {
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
-      await connection.execute("UPDATE users SET password_hash=? WHERE id=?", [
-        passwordHash,
-        userId,
-      ]);
+      await connection.execute(
+        "UPDATE users SET password_hash=?,must_change_password=FALSE WHERE id=?",
+        [passwordHash, userId],
+      );
       await connection.execute(
         "UPDATE auth_sessions SET revoked_at=NOW(3) WHERE user_id=? AND revoked_at IS NULL",
         [userId],
@@ -170,9 +268,109 @@ export class MySqlAuthRepository {
   async updateUser(
     id: string,
     role: Role,
-    status: "PENDING_VERIFICATION" | "PENDING_APPROVAL" | "ACTIVE" | "DISABLED" | "LOCKED",
+    status:
+      | "PENDING_EMAIL_VERIFICATION"
+      | "EMAIL_VERIFIED"
+      | "ACTIVE"
+      | "SUSPENDED"
+      | "DISABLED"
+      | "LOCKED",
   ) {
     await this.pool.execute("UPDATE users SET role=?,status=? WHERE id=?", [role, status, id]);
+  }
+
+  async deleteSuspendedUser(userId: string, deletedBy: string) {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute<UserRow[]>(
+        `SELECT id,role,status FROM users WHERE id=? LIMIT 1 FOR UPDATE`,
+        [userId],
+      );
+      const target = rows[0];
+      if (!target) throw new UserDeletionError(404, "USER_NOT_FOUND", "User account was not found");
+      if (target.id === deletedBy)
+        throw new UserDeletionError(
+          403,
+          "SELF_DELETE_NOT_ALLOWED",
+          "Administrators cannot delete themselves",
+        );
+      if (target.status !== "SUSPENDED")
+        throw new UserDeletionError(
+          409,
+          "USER_MUST_BE_SUSPENDED",
+          "Only suspended users can be permanently deleted",
+        );
+
+      const deletedAt = new Date();
+      await connection.execute(
+        `INSERT INTO audit_events (user_id,role,action,target_id,result,metadata,occurred_at)
+         VALUES (?,'admin','USER_DELETED',?,'SUCCESS',?,?)`,
+        [
+          deletedBy,
+          target.id,
+          JSON.stringify({
+            deletedUserId: target.id,
+            deletedUserRole: target.role,
+            previousStatus: target.status,
+            deletedBy,
+            deletedAt: deletedAt.toISOString(),
+            retention: "AUTH_DATA_DELETED_OPERATIONAL_HISTORY_PRESERVED",
+          }),
+          deletedAt,
+        ],
+      );
+
+      // Private/account-owned data is removed. Membership is access-control state,
+      // not historical mission evidence.
+      await connection.execute("DELETE FROM auth_sessions WHERE user_id=?", [target.id]);
+      await connection.execute("DELETE FROM auth_challenges WHERE user_id=?", [target.id]);
+      await connection.execute("DELETE FROM mission_members WHERE user_id=?", [target.id]);
+
+      // Retain operational rows while removing live account relationships.
+      const retainedReferences = [
+        ["system_settings", "updated_by"],
+        ["missions", "commander_id"],
+        ["detections", "decided_by"],
+        ["alerts", "acknowledged_by"],
+        ["alerts", "assigned_to"],
+        ["payload_authorizations", "requested_by"],
+        ["payload_authorizations", "decided_by"],
+        ["commands", "actor_id"],
+        ["rescue_supply_missions", "created_by"],
+      ] as const;
+      for (const [table, column] of retainedReferences)
+        await connection.execute(
+          `UPDATE \`${table}\` SET \`${column}\`=NULL WHERE \`${column}\`=?`,
+          [target.id],
+        );
+
+      const [result] = await connection.execute<import("mysql2/promise").ResultSetHeader>(
+        "DELETE FROM users WHERE id=? AND status='SUSPENDED'",
+        [target.id],
+      );
+      if (result.affectedRows !== 1)
+        throw new UserDeletionError(
+          409,
+          "USER_DELETE_CONFLICT",
+          "User was already changed or deleted",
+        );
+      await connection.commit();
+      return { userId: target.id, deletedAt: deletedAt.toISOString() };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async activateWithRole(id: string, role: "observer" | "operator" | "commander") {
+    const [result] = await this.pool.execute<import("mysql2/promise").ResultSetHeader>(
+      "UPDATE users SET role=?,status='ACTIVE' WHERE id=? AND email_verified_at IS NOT NULL AND status='EMAIL_VERIFIED'",
+      [role, id],
+    );
+    return result.affectedRows === 1;
   }
 
   async updateSetting(key: string, value: unknown, actorId: string) {

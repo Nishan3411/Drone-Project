@@ -1,4 +1,4 @@
-export type DataMode = "demo" | "live";
+export type DataMode = "demo" | "simulator" | "live";
 
 function readPublicEnv(name: string): string | undefined {
   const value = import.meta.env[name];
@@ -8,7 +8,9 @@ function readPublicEnv(name: string): string | undefined {
 export const runtimeConfig = {
   apiBaseUrl: readPublicEnv("VITE_API_BASE_URL") ?? "http://127.0.0.1:4000/api",
   socketUrl: readPublicEnv("VITE_SOCKET_URL") ?? "http://127.0.0.1:4000",
-  defaultDataMode: (readPublicEnv("VITE_DATA_MODE") === "live" ? "live" : "demo") as DataMode,
+  defaultDataMode: (["live", "simulator"].includes(readPublicEnv("VITE_DATA_MODE") ?? "")
+    ? readPublicEnv("VITE_DATA_MODE")
+    : "demo") as DataMode,
   telemetryIntervalMs: 1_000,
   simulatedAlertIntervalMs: 22_000,
 } as const;

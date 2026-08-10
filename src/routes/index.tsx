@@ -30,7 +30,7 @@ export const Route = createFileRoute("/")({
   component: Dashboard,
 });
 
-function Dashboard() {
+export function Dashboard() {
   const { telemetry, payloads, mission } = useMission();
   const bi = batteryIntelligence(telemetry.battery, telemetry.distanceHome);
   const payload = selectPrimaryPayload(payloads);

@@ -4,7 +4,8 @@ export interface AuthUser {
   id: string;
   email: string;
   displayName: string;
-  role: "observer" | "operator" | "commander" | "admin";
+  role: "unassigned" | "observer" | "operator" | "commander" | "admin";
+  mustChangePassword?: boolean;
 }
 
 export const authService = {
@@ -25,6 +26,14 @@ export const authService = {
       await apiRequest<{ data: { status: string; message: string } }>("/auth/register/verify", {
         method: "POST",
         body: JSON.stringify({ email, code }),
+      })
+    ).data;
+  },
+  async verifyEmailLink(userId: string, token: string) {
+    return (
+      await apiRequest<{ data: { status: string; message: string } }>("/auth/email/verify-link", {
+        method: "POST",
+        body: JSON.stringify({ userId, token }),
       })
     ).data;
   },
@@ -63,6 +72,12 @@ export const authService = {
     await apiRequest("/auth/password/reset", {
       method: "POST",
       body: JSON.stringify({ email, code, password }),
+    });
+  },
+  async changePassword(currentPassword: string, newPassword: string) {
+    await apiRequest("/auth/password/change", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
     });
   },
   async requestEmailVerification() {

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
 import { useMission } from "@/lib/mission-store";
 import { selectMissionRecord } from "@/domain/mission/selectors";
@@ -7,6 +7,7 @@ import { project } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { Clock, Download, Route as RouteIcon } from "lucide-react";
 import { runtimeConfig } from "@/config/runtime";
+import { missionService, type ApiMission } from "@/services/api/mission-service";
 
 export const Route = createFileRoute("/history")({
   head: () => ({
@@ -29,12 +30,70 @@ export const Route = createFileRoute("/history")({
 
 function HistoryPage() {
   const { missionHistory, rescueTimeline } = useMission();
+  const [liveMissions, setLiveMissions] = useState<ApiMission[]>([]);
+  useEffect(() => {
+    if (runtimeConfig.defaultDataMode === "live") void missionService.list().then(setLiveMissions);
+  }, []);
   const [activeId, setActiveId] = useState(missionHistory[0]!.id);
   const active = selectMissionRecord(missionHistory, activeId) ?? missionHistory[0]!;
   const pts = active.path.map(([lat, lng]) => project(lat, lng));
   const d = pts
     .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
     .join(" ");
+
+  if (runtimeConfig.defaultDataMode === "live")
+    return (
+      <div className="space-y-3">
+        <header>
+          <h1 className="font-display text-[28px] font-bold">Mission History</h1>
+          <p className="text-xs text-muted-foreground">
+            Authoritative MySQL mission lifecycle records
+          </p>
+        </header>
+        <Panel
+          title="LIVE MISSION RECORDS"
+          eyebrow={`${liveMissions.length} records`}
+          bodyClassName="overflow-x-auto"
+        >
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr>
+                {[
+                  "Mission",
+                  "Alert",
+                  "Type",
+                  "Operator",
+                  "Status",
+                  "Created",
+                  "Authorized",
+                  "Started",
+                  "Completed",
+                ].map((label) => (
+                  <th key={label} className="p-3">
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {liveMissions.map((mission) => (
+                <tr key={mission.id} className="border-t border-border">
+                  <td className="p-3 text-primary">{mission.id}</td>
+                  <td className="p-3">{mission.alertId ?? "—"}</td>
+                  <td className="p-3">{mission.type}</td>
+                  <td className="p-3">{mission.assignedTo ?? "Unassigned"}</td>
+                  <td className="p-3">{mission.status}</td>
+                  <td className="p-3">{mission.createdAt ?? "—"}</td>
+                  <td className="p-3">{mission.authorizedAt ?? "—"}</td>
+                  <td className="p-3">{mission.startedAt ?? "—"}</td>
+                  <td className="p-3">{mission.completedAt ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Panel>
+      </div>
+    );
 
   return (
     <div className="space-y-3">

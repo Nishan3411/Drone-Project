@@ -13,7 +13,7 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
     res.status(400).json({
       error: {
         code: "VALIDATION_ERROR",
-        message: "Request validation failed",
+        message: error.issues[0]?.message ?? "Request validation failed",
         details: error.flatten(),
       },
     });
@@ -21,6 +21,13 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
   }
   if (error instanceof SupplyWorkflowError) {
     res.status(error.status).json({ error: { code: error.code, message: error.message } });
+    return;
+  }
+  if (error instanceof Error && "status" in error) {
+    const typed = error as Error & { status: number; code?: string };
+    res
+      .status(typed.status)
+      .json({ error: { code: typed.code ?? "REQUEST_FAILED", message: typed.message } });
     return;
   }
   const message = error instanceof Error ? error.message : "Unexpected server error";

@@ -26,12 +26,18 @@ function LoginPage() {
   const [newPassword, setNewPassword] = useState("");
   const demo = runtimeConfig.defaultDataMode === "demo";
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<import("@/services/api/auth-service").AuthUser>) => {
     setBusy(true);
     setError(undefined);
     try {
-      await action();
-      await navigate({ to: "/" });
+      const nextUser = await action();
+      await navigate({
+        to: nextUser.mustChangePassword
+          ? "/change-password"
+          : nextUser.role === "admin"
+            ? "/admin"
+            : "/dashboard",
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Login failed");
     } finally {
@@ -142,7 +148,14 @@ function LoginPage() {
               className="mt-1 w-full rounded-sm border border-border bg-background px-3 py-2"
               required
               minLength={12}
+              maxLength={128}
+              pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{12,128}"
             />
+            {registering && (
+              <span className="mt-1 block text-[10px] text-muted-foreground">
+                Use 12+ characters with uppercase, lowercase, number, and symbol.
+              </span>
+            )}
           </label>
         )}
         {registering && !registrationCreated && (
@@ -244,19 +257,6 @@ function LoginPage() {
             className="mt-3 w-full text-xs text-primary underline"
           >
             {recovery ? "Return to login" : "Forgot password?"}
-          </button>
-        )}
-        {!demo && !recovery && (
-          <button
-            type="button"
-            onClick={() => {
-              setRegistering((value) => !value);
-              setRegistrationCreated(false);
-              setError(undefined);
-            }}
-            className="mt-3 w-full text-xs text-primary underline"
-          >
-            {registering ? "Return to login" : "Create a new account"}
           </button>
         )}
         {registering && registrationCreated && (

@@ -10,7 +10,7 @@ for (const user of [
   ["ADM-001", "admin@aegis.local", "System Administrator", "admin"],
 ] as const) {
   await db.execute(
-    "INSERT INTO users (id,email,password_hash,display_name,role,status) VALUES (?,?,?,?,?,'ACTIVE') ON DUPLICATE KEY UPDATE display_name=VALUES(display_name),role=VALUES(role),status='ACTIVE'",
+    "INSERT INTO users (id,email,password_hash,display_name,role,status,must_change_password,email_verified_at) VALUES (?,?,?,?,?,'ACTIVE',FALSE,NOW(3)) ON DUPLICATE KEY UPDATE display_name=VALUES(display_name),role=VALUES(role),status='ACTIVE',must_change_password=FALSE,email_verified_at=COALESCE(email_verified_at,NOW(3))",
     [user[0], user[1], passwordHash, user[2], user[3]],
   );
 }

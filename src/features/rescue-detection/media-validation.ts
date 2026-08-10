@@ -9,7 +9,12 @@ export function validateMediaFile(file: Pick<File, "size" | "type">) {
 }
 
 export function cameraErrorMessage(error: unknown) {
-  return error instanceof DOMException && error.name === "NotAllowedError"
-    ? "Camera access denied. Allow camera permission or upload an image/video."
-    : "Camera unavailable. Upload an image or video instead.";
+  if (!(error instanceof DOMException))
+    return "Camera unavailable. Upload an image or video instead.";
+  if (error.name === "NotAllowedError")
+    return "Camera access denied. Please allow camera access in browser settings.";
+  if (error.name === "NotFoundError") return "No camera device was found.";
+  if (error.name === "NotReadableError")
+    return "Camera is unavailable or already in use by another application.";
+  return "Camera unavailable. Upload an image or video instead.";
 }

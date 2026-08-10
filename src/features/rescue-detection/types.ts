@@ -26,6 +26,11 @@ export interface RescueDetection {
   source: RescueSource;
   activity: ActivityState;
   status: VerificationStatus;
+  firstSeen: string;
+  lastSeen: string;
+  frameCount: number;
+  modelName: string;
+  modelVersion: string;
 }
 
 export interface RawModelDetection {

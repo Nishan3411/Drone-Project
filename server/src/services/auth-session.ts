@@ -16,7 +16,7 @@ export interface AccessClaims {
 const demoSessions = new Map<string, { userId: string; expiresAt: number }>();
 const tokenLifetimeSeconds = env.ACCESS_TOKEN_TTL_SECONDS;
 
-export const demoAuthenticationAllowed = (mode: "demo" | "live") => mode === "demo";
+export const demoAuthenticationAllowed = (mode: "demo" | "simulator" | "live") => mode === "demo";
 
 export async function issueAccessToken(user: { id: string; role: Role }) {
   const sid = randomUUID();

@@ -4,6 +4,7 @@ import { MAP_BOUNDS, pathFrom, polygonFrom, project } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { Crosshair, Layers, Locate, Minus, Plus, Route } from "lucide-react";
 import { StatusBadge } from "./primitives";
+import type { Telemetry, Waypoint } from "@/lib/mission-types";
 
 const KIND_COLOR: Record<string, string> = {
   HOME: "var(--success)",
@@ -17,13 +18,28 @@ export function MissionMap({
   className,
   showHeader = true,
   replayPath,
+  plannedWaypoints,
+  planningOnly = false,
+  droneTelemetry,
 }: {
   className?: string | undefined;
   showHeader?: boolean | undefined;
   replayPath?: [number, number][] | undefined;
+  plannedWaypoints?: Waypoint[];
+  planningOnly?: boolean;
+  droneTelemetry?: Telemetry;
 }) {
-  const { telemetry, missionState, waypoints, geofence, noFlyZone, home, verifiedRescueTargets } =
-    useMission();
+  const {
+    telemetry: contextTelemetry,
+    missionState,
+    waypoints,
+    geofence,
+    noFlyZone,
+    home,
+    verifiedRescueTargets,
+  } = useMission();
+  const telemetry = droneTelemetry ?? contextTelemetry;
+  const displayedWaypoints = plannedWaypoints ?? waypoints;
   const [zoom, setZoom] = useState(1);
   const [showRoute, setShowRoute] = useState(true);
   const [showZones, setShowZones] = useState(true);
@@ -46,18 +62,18 @@ export function MissionMap({
   const completed = useMemo(
     () =>
       pathFrom(
-        waypoints.slice(0, 3).map((w) => ({ lat: w.lat, lng: w.lng })),
+        displayedWaypoints.slice(0, 3).map((w) => ({ lat: w.lat, lng: w.lng })),
         bounds,
       ),
-    [bounds, waypoints],
+    [bounds, displayedWaypoints],
   );
   const projected = useMemo(
     () =>
       pathFrom(
-        waypoints.slice(2).map((w) => ({ lat: w.lat, lng: w.lng })),
+        displayedWaypoints.slice(2).map((w) => ({ lat: w.lat, lng: w.lng })),
         bounds,
       ),
-    [bounds, waypoints],
+    [bounds, displayedWaypoints],
   );
   const replay = replayPath
     ? pathFrom(
@@ -72,14 +88,19 @@ export function MissionMap({
         <header className="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-background/70 px-3 py-2 backdrop-blur-sm">
           <div className="flex items-center gap-2">
             <h2 className="font-display text-[13px] font-semibold tracking-wide">
-              LIVE MISSION MAP
+              {planningOnly ? "MISSION PLANNING MAP" : "LIVE MISSION MAP"}
             </h2>
-            <StatusBadge tone="success" icon={<Locate className="size-3" />}>
-              GPS Locked · {telemetry.satellites} sats
+            <StatusBadge
+              tone={planningOnly ? "warning" : "success"}
+              icon={<Locate className="size-3" />}
+            >
+              {planningOnly ? "NO DRONE CONNECTED" : `GPS Locked · ${telemetry.satellites} sats`}
             </StatusBadge>
           </div>
           <span className="num text-[11px] text-muted-foreground">
-            {telemetry.lat.toFixed(4)}° N · {telemetry.lng.toFixed(4)}° E
+            {planningOnly
+              ? "SIMULATED GEOFENCE VALIDATION"
+              : `${telemetry.lat.toFixed(4)}° N · ${telemetry.lng.toFixed(4)}° E`}
           </span>
         </header>
       )}
@@ -155,7 +176,7 @@ export function MissionMap({
         </svg>
 
         {/* markers */}
-        {waypoints
+        {displayedWaypoints
           .filter((w) => w.kind !== "RETURN")
           .map((w) => {
             const p = project(w.lat, w.lng, bounds);
@@ -251,24 +272,26 @@ export function MissionMap({
         })}
 
         {/* drone */}
-        <div
-          className="absolute -translate-x-1/2 -translate-y-1/2 transition-all duration-1000 ease-linear"
-          style={{ left: `${drone.x}%`, top: `${drone.y}%` }}
-        >
-          <div className="absolute -inset-6 rounded-full border border-primary/25" />
-          <div className="absolute -inset-6 overflow-hidden rounded-full">
-            <div className="size-full origin-center animate-[sweep_4s_linear_infinite] bg-[conic-gradient(from_0deg,color-mix(in_oklab,var(--primary)_35%,transparent),transparent_28%)]" />
-          </div>
+        {!planningOnly && (
           <div
-            className="relative grid size-5 place-items-center rounded-full border border-primary bg-background text-primary shadow-[0_0_16px_-2px_var(--primary)]"
-            style={{ transform: `rotate(${telemetry.heading}deg)` }}
-            title={`AEGIS-D01 heading ${telemetry.heading.toFixed(0)}°`}
+            className="absolute -translate-x-1/2 -translate-y-1/2 transition-all duration-1000 ease-linear"
+            style={{ left: `${drone.x}%`, top: `${drone.y}%` }}
           >
-            <svg viewBox="0 0 10 10" className="size-3">
-              <polygon points="5,0 9,10 5,7.5 1,10" fill="currentColor" />
-            </svg>
+            <div className="absolute -inset-6 rounded-full border border-primary/25" />
+            <div className="absolute -inset-6 overflow-hidden rounded-full">
+              <div className="size-full origin-center animate-[sweep_4s_linear_infinite] bg-[conic-gradient(from_0deg,color-mix(in_oklab,var(--primary)_35%,transparent),transparent_28%)]" />
+            </div>
+            <div
+              className="relative grid size-5 place-items-center rounded-full border border-primary bg-background text-primary shadow-[0_0_16px_-2px_var(--primary)]"
+              style={{ transform: `rotate(${telemetry.heading}deg)` }}
+              title={`AEGIS-D01 heading ${telemetry.heading.toFixed(0)}°`}
+            >
+              <svg viewBox="0 0 10 10" className="size-3">
+                <polygon points="5,0 9,10 5,7.5 1,10" fill="currentColor" />
+              </svg>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* home marker */}
         {(() => {

@@ -2,9 +2,11 @@ import { useMission } from "@/lib/mission-store";
 import { cn } from "@/lib/utils";
 import { FlaskConical, Radio, RotateCcw } from "lucide-react";
 import { formatDuration } from "@/lib/mission-store";
+import { useAuth } from "@/lib/auth-context";
 
 export function DemoModeBar() {
   const { demoMode, resetDemo, missionState, telemetry, progress } = useMission();
+  const { user } = useAuth();
 
   return (
     <footer className="flex h-9 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[11px]">
@@ -21,9 +23,9 @@ export function DemoModeBar() {
         <FlaskConical className="size-3.5" />
         {demoMode ? "DEMO / SIMULATION MODE" : "LIVE MODE"}
       </button>
-      {demoMode && (
+      {demoMode && user?.role === "commander" && (
         <button
-          onClick={resetDemo}
+          onClick={() => void resetDemo()}
           className="inline-flex items-center gap-1 text-muted-foreground hover:text-primary"
           title="Reset deterministic SIH demo scenario"
         >

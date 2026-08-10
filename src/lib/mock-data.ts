@@ -153,7 +153,7 @@ export const INITIAL_ALERTS: AlertItem[] = [
     category: "Detection",
     mission: MISSION_ID,
     coords: "23.0225° N, 72.5714° E",
-    status: "ACTIVE",
+    status: "CREATED",
   },
   {
     id: "ALR-2040",
@@ -164,7 +164,7 @@ export const INITIAL_ALERTS: AlertItem[] = [
     category: "Navigation",
     mission: MISSION_ID,
     coords: "23.0212° N, 72.5698° E",
-    status: "ACTIVE",
+    status: "CREATED",
   },
   {
     id: "ALR-2039",

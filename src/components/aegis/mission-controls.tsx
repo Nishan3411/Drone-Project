@@ -23,7 +23,7 @@ export function MissionControls({ className }: { className?: string | undefined 
         message: error instanceof Error ? error.message : "Backend command failed",
         category: "System",
         coords: "23.0194° N, 72.5668° E",
-        status: "ACTIVE",
+        status: "CREATED",
       });
       return;
     }
@@ -34,7 +34,7 @@ export function MissionControls({ className }: { className?: string | undefined 
       message,
       category: "System",
       coords: "23.0194° N, 72.5668° E",
-      status: state === "ABORTED" ? "ACTIVE" : "RESOLVED",
+      status: state === "ABORTED" ? "CREATED" : "RESOLVED",
     });
   };
 

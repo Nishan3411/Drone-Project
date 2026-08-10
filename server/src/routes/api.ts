@@ -4,7 +4,7 @@ import { compare, hash } from "bcryptjs";
 import { z } from "zod";
 import { env } from "../config/env";
 import { authenticate, requireMissionAccess, requireRole } from "../middleware/auth";
-import { appendEvent, demoStore } from "../store/demo-store";
+import { appendEvent, demoStore, resetDemoStore } from "../store/demo-store";
 import { authorizationExpiresAt, authorizationRequestSchema } from "../services/payload-safety";
 import { validatedAiAdapter } from "../services/ai-adapter";
 import { validateRoute } from "../services/geofence";
@@ -24,7 +24,29 @@ import {
   SupplyWorkflowError,
   type SupplyMissionState,
 } from "../services/supply-workflow";
-import { consumeChallenge, issueChallenge } from "../services/auth-challenge";
+import { consumeChallenge, issueChallenge, verifyEmailChallenge } from "../services/auth-challenge";
+import {
+  assertAlertTransition,
+  normalizeLegacyAlertStatus,
+  type AlertStatus,
+} from "../services/alert-workflow";
+import {
+  assertMissionTransition,
+  missionIsEditable,
+  type MissionWorkflowStatus,
+} from "../services/mission-workflow";
+import { validateMissionRoute } from "../services/mission-route";
+import { dispatchToDrone, droneRuntime, sendDroneCommand } from "../services/drone-runtime";
+import { authenticateDevice } from "../services/device-auth";
+import { validateTelemetry } from "../services/telemetry-validation";
+
+const missionWaypointSchema = z.object({
+  name: z.string().min(1).max(120),
+  action: z.enum(["NAVIGATE", "HOVER", "TARGET", "RETURN_HOME"]),
+  lat: z.number().finite().min(-90).max(90),
+  lng: z.number().finite().min(-180).max(180),
+  altitude: z.number().finite().positive().max(120),
+});
 
 export const apiRouter = Router();
 
@@ -89,7 +111,7 @@ apiRouter.post("/auth/login", async (req, res) => {
       occurredAt: new Date().toISOString(),
       demo: true,
     });
-  res.json({ data: { token, user: safeUser, mode: env.DATA_MODE } });
+  res.json({ data: { token, user: safeUser, mode: env.CONFIGURED_DATA_MODE } });
 });
 const strongPassword = z
   .string()
@@ -101,6 +123,13 @@ const strongPassword = z
   .regex(/[^A-Za-z0-9]/, "Password requires a symbol");
 
 apiRouter.post("/auth/register", async (req, res) => {
+  return res.status(403).json({
+    error: {
+      code: "PUBLIC_REGISTRATION_DISABLED",
+      message: "Accounts are created by an administrator.",
+    },
+  });
+  /* legacy body intentionally unreachable while clients migrate */
   if (env.DATA_MODE !== "live")
     return res.status(409).json({
       error: { code: "LIVE_ONLY", message: "Real registration is available in LIVE mode" },
@@ -125,7 +154,7 @@ apiRouter.post("/auth/register", async (req, res) => {
     email: input.email,
     displayName: input.name,
     passwordHash: await hash(input.password, 12),
-    role: input.requestedRole,
+    createdBy: "",
   });
   if (!user) throw new Error("USER_CREATE_FAILED");
   const delivery = await issueChallenge(user, "EMAIL_VERIFICATION");
@@ -140,7 +169,7 @@ apiRouter.post("/auth/register", async (req, res) => {
     type: "USER_REGISTERED",
     userId: user.id,
   });
-  res.status(201).json({
+  return res.status(201).json({
     data: {
       userId: user.id,
       email: user.email,
@@ -162,7 +191,25 @@ apiRouter.post("/auth/register/resend", async (req, res) => {
   const { email } = z.object({ email: z.string().email() }).parse(req.body);
   if (env.DATA_MODE === "live") {
     const user = await repositories.auth.findUserByEmail(email.toLowerCase());
-    if (user?.status === "PENDING_VERIFICATION") await issueChallenge(user, "EMAIL_VERIFICATION");
+    if (user?.status === "PENDING_EMAIL_VERIFICATION") {
+      try {
+        await issueChallenge(user, "EMAIL_VERIFICATION");
+        await repositories.auth.audit({
+          userId: user.id,
+          role: user.role,
+          action: "OTP_RESENT",
+          result: "SUCCESS",
+        });
+      } catch (error) {
+        await repositories.auth.audit({
+          userId: user.id,
+          role: user.role,
+          action: "OTP_SEND_FAILED",
+          result: "FAILED",
+        });
+        throw error;
+      }
+    }
   }
   res.status(202).json({ data: { message: "If verification is pending, a new code was sent." } });
 });
@@ -176,25 +223,120 @@ apiRouter.post("/auth/register/verify", async (req, res) => {
       error: { code: "LIVE_ONLY", message: "Registration verification uses live accounts" },
     });
   const user = await repositories.auth.findUserByEmail(input.email.toLowerCase());
-  if (!user || !(await consumeChallenge(user.id, "EMAIL_VERIFICATION", input.code)))
+  if (user?.emailVerifiedAt)
     return res
-      .status(400)
-      .json({ error: { code: "INVALID_CODE", message: "Code is invalid or expired" } });
-  await repositories.auth.markEmailVerified(user.id);
+      .status(409)
+      .json({ error: { code: "ALREADY_VERIFIED", message: "Email is already verified." } });
+  const verification = user ? await verifyEmailChallenge(user.id, input.code) : "INVALID";
+  if (verification !== "VERIFIED") {
+    if (user)
+      await repositories.auth.audit({
+        userId: user.id,
+        role: user.role,
+        action: verification === "EXPIRED" ? "OTP_EXPIRED" : "OTP_VERIFICATION_FAILED",
+        result: "DENIED",
+      });
+    return res.status(verification === "LOCKED" ? 429 : 400).json({
+      error: {
+        code:
+          verification === "EXPIRED"
+            ? "OTP_EXPIRED"
+            : verification === "LOCKED"
+              ? "OTP_LOCKED"
+              : "INVALID_CODE",
+        message:
+          verification === "EXPIRED"
+            ? "This verification code has expired. Please request a new code."
+            : verification === "LOCKED"
+              ? "Too many verification attempts. Please request a new verification code."
+              : "Invalid verification code.",
+      },
+    });
+  }
   await repositories.auth.audit({
     userId: user.id,
     role: user.role,
     action: "EMAIL_VERIFIED",
     result: "SUCCESS",
   });
-  (req.app.get("io") as Server | undefined)?.to("admin").emit("admin:user", {
-    type: "EMAIL_VERIFIED",
+  const verifiedUser = await repositories.auth.findUserById(user.id);
+  (req.app.get("io") as Server | undefined)?.to("admin").emit("USER_EMAIL_VERIFIED", {
     userId: user.id,
+    email: user.email,
+    name: user.displayName,
+    status: "EMAIL_VERIFIED",
+    emailVerifiedAt: verifiedUser?.emailVerifiedAt?.toISOString(),
   });
   res.json({
     data: {
-      status: "PENDING_APPROVAL",
+      status: "EMAIL_VERIFIED",
       message: "Email verified. An administrator must approve access.",
+    },
+  });
+});
+
+apiRouter.post("/auth/email/verify-link", async (req, res) => {
+  if (env.DATA_MODE !== "live")
+    return res
+      .status(409)
+      .json({ error: { code: "LIVE_ONLY", message: "Email verification uses live accounts" } });
+  const input = z
+    .object({
+      userId: z.string().uuid(),
+      token: z.string().min(32).max(256),
+    })
+    .parse(req.body);
+  const user = await repositories.auth.findUserById(input.userId);
+  if (user?.emailVerifiedAt)
+    return res
+      .status(409)
+      .json({ error: { code: "ALREADY_VERIFIED", message: "Email is already verified." } });
+  const verification = user ? await verifyEmailChallenge(user.id, input.token) : "INVALID";
+  if (verification !== "VERIFIED") {
+    if (user)
+      await repositories.auth.audit({
+        userId: user.id,
+        role: user.role,
+        action:
+          verification === "EXPIRED" ? "VERIFICATION_LINK_EXPIRED" : "EMAIL_VERIFICATION_FAILED",
+        result: "DENIED",
+      });
+    return res.status(verification === "LOCKED" ? 429 : 400).json({
+      error: {
+        code:
+          verification === "EXPIRED"
+            ? "LINK_EXPIRED"
+            : verification === "LOCKED"
+              ? "LINK_LOCKED"
+              : "INVALID_LINK",
+        message:
+          verification === "EXPIRED"
+            ? "This verification link has expired. Request a new link."
+            : verification === "LOCKED"
+              ? "This verification link is locked. Request a new link."
+              : "This verification link is invalid or has already been used.",
+      },
+    });
+  }
+  await repositories.auth.audit({
+    userId: user!.id,
+    role: user!.role,
+    action: "EMAIL_VERIFIED",
+    result: "SUCCESS",
+    metadata: { method: "EMAIL_LINK" },
+  });
+  const verifiedUser = await repositories.auth.findUserById(user!.id);
+  (req.app.get("io") as Server | undefined)?.to("admin").emit("USER_EMAIL_VERIFIED", {
+    userId: user!.id,
+    email: user!.email,
+    name: user!.displayName,
+    status: "EMAIL_VERIFIED",
+    emailVerifiedAt: verifiedUser?.emailVerifiedAt?.toISOString(),
+  });
+  res.json({
+    data: {
+      status: "EMAIL_VERIFIED",
+      message: "Your email has been verified. An administrator can now assign your role.",
     },
   });
 });
@@ -231,7 +373,7 @@ apiRouter.post("/auth/password/reset", async (req, res) => {
       .status(409)
       .json({ error: { code: "LIVE_ONLY", message: "Password recovery uses live accounts" } });
   const user = await repositories.auth.findUserByEmail(input.email.toLowerCase());
-  if (!user || !(await consumeChallenge(user.id, "PASSWORD_RESET", input.code)))
+  if (!user || (await consumeChallenge(user.id, "PASSWORD_RESET", input.code)) !== "VERIFIED")
     return res
       .status(400)
       .json({ error: { code: "INVALID_CODE", message: "Code is invalid or expired" } });
@@ -244,6 +386,38 @@ apiRouter.post("/auth/password/reset", async (req, res) => {
   });
   res.status(204).end();
 });
+apiRouter.post("/device/telemetry", async (req, res) => {
+  if (env.DRONE_PROVIDER !== "simulator")
+    return res.status(503).json({
+      error: {
+        code: "DEVICE_INGESTION_UNAVAILABLE",
+        message: "Simulator ingestion is not enabled",
+      },
+    });
+  if (
+    !authenticateDevice(
+      { deviceId: req.header("x-device-id"), secret: req.header("x-device-secret") },
+      { deviceId: env.SIMULATOR_DEVICE_ID, secret: env.SIMULATOR_DEVICE_SECRET },
+    )
+  )
+    return res.status(401).json({
+      error: { code: "DEVICE_AUTHENTICATION_FAILED", message: "Invalid device credential" },
+    });
+  const previous = await droneRuntime.telemetry();
+  const sample = validateTelemetry(req.body, previous);
+  const accepted = await repositories.drones.acceptTelemetry(
+    sample,
+    sample.sequence % env.TELEMETRY_PERSIST_EVERY === 0,
+  );
+  const io = req.app.get("io") as Server | undefined;
+  io?.to(`mission:${sample.missionId}`).emit("DRONE_TELEMETRY", {
+    ...sample,
+    sequenceGap: accepted.gap,
+    provider: "simulator",
+  });
+  return res.status(202).json({ data: { accepted: true, sequenceGap: accepted.gap } });
+});
+
 apiRouter.use(authenticate);
 apiRouter.post("/auth/email/request", async (req, res) => {
   if (env.DATA_MODE !== "live")
@@ -263,11 +437,33 @@ apiRouter.post("/auth/email/request", async (req, res) => {
 });
 apiRouter.post("/auth/email/verify", async (req, res) => {
   const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
-  if (!(await consumeChallenge(req.actor!.id, "EMAIL_VERIFICATION", code)))
+  if ((await consumeChallenge(req.actor!.id, "EMAIL_VERIFICATION", code)) !== "VERIFIED")
     return res
       .status(400)
       .json({ error: { code: "INVALID_CODE", message: "Code is invalid or expired" } });
   await repositories.auth.markEmailVerified(req.actor!.id);
+  res.status(204).end();
+});
+apiRouter.post("/auth/password/change", async (req, res) => {
+  if (env.DATA_MODE !== "live")
+    return res
+      .status(409)
+      .json({ error: { code: "LIVE_ONLY", message: "Password changes use live accounts" } });
+  const input = z
+    .object({ currentPassword: z.string().min(12).max(128), newPassword: strongPassword })
+    .parse(req.body);
+  const user = await repositories.auth.findUserById(req.actor!.id);
+  if (!user || !(await compare(input.currentPassword, user.passwordHash)))
+    return res
+      .status(401)
+      .json({ error: { code: "INVALID_CREDENTIALS", message: "Current password is incorrect" } });
+  await repositories.auth.updatePassword(user.id, await hash(input.newPassword, 12));
+  await repositories.auth.audit({
+    userId: user.id,
+    role: user.role,
+    action: "PASSWORD_CHANGED",
+    result: "SUCCESS",
+  });
   res.status(204).end();
 });
 apiRouter.post("/auth/logout", async (req, res) => {
@@ -291,10 +487,22 @@ apiRouter.post("/auth/logout", async (req, res) => {
     });
   res.status(204).end();
 });
-apiRouter.get("/me", (req, res) => res.json({ data: { actor: req.actor, mode: env.DATA_MODE } }));
+apiRouter.get("/me", (req, res) =>
+  res.json({ data: { actor: req.actor, mode: env.CONFIGURED_DATA_MODE } }),
+);
 apiRouter.get("/drones", async (_req, res) =>
   res.json({
-    data: env.DATA_MODE === "live" ? await repositories.missions.listDrones() : demoStore.drones,
+    data: env.DATA_MODE !== "demo" ? await repositories.drones.list() : demoStore.drones,
+  }),
+);
+apiRouter.get("/drones/status", async (_req, res) =>
+  res.json({
+    data: {
+      device: droneRuntime.device,
+      provider: droneRuntime.provider.kind,
+      status: await droneRuntime.status(),
+      telemetry: await droneRuntime.telemetry(),
+    },
   }),
 );
 apiRouter.get("/missions", async (req, res) =>
@@ -325,33 +533,60 @@ apiRouter.get("/missions/:id", async (req, res) => {
     data: { ...mission, waypoints: demoStore.waypoints.filter((w) => w.missionId === mission.id) },
   });
 });
-apiRouter.post("/missions", requireRole("commander", "admin"), (req, res) => {
-  if (env.DATA_MODE === "live")
-    return res.status(503).json({
-      error: {
-        code: "LIVE_OPERATION_UNAVAILABLE",
-        message: "Live mission creation is unavailable until its database workflow is configured",
-      },
-    });
+apiRouter.post("/missions", requireRole("operator", "commander"), async (req, res) => {
   const input = z
     .object({
       name: z.string().min(3),
       type: z.string(),
       operationArea: z.string(),
+      alertId: z.string().min(1),
+      priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).default("HIGH"),
       droneId: z.string().optional(),
     })
     .parse(req.body);
+  if (env.DATA_MODE === "live") {
+    const mission = await repositories.missions.createFromAlert({
+      ...input,
+      actorId: req.actor!.id,
+      actorRole: req.actor!.role,
+    });
+    const io = req.app.get("io") as Server | undefined;
+    io?.to("admin").emit("MISSION_CREATED", mission);
+    return res.status(201).json({ data: mission });
+  }
+  const sourceAlert = demoStore.alerts.find((alert) => alert.id === input.alertId);
+  if (!sourceAlert)
+    throw Object.assign(new Error("Alert not found"), { status: 404, code: "ALERT_NOT_FOUND" });
+  if (sourceAlert.status !== "IN_PROGRESS")
+    throw Object.assign(new Error("Alert must be in progress before mission creation."), {
+      status: 409,
+      code: "ALERT_NOT_READY",
+    });
+  if (
+    demoStore.missions.some(
+      (candidate) =>
+        (candidate as Record<string, unknown>).alertId === input.alertId &&
+        !["COMPLETED", "FAILED", "CANCELLED"].includes(String(candidate.status)),
+    )
+  )
+    throw Object.assign(new Error("An active mission already exists for this alert."), {
+      status: 409,
+      code: "DUPLICATE_ACTIVE_MISSION",
+    });
   const mission = {
     id: `AG-${new Date().getUTCFullYear()}-${String(demoStore.missions.length + 43).padStart(3, "0")}`,
     commanderId: req.actor!.id,
-    status: "PLANNED",
+    status: "DRAFT",
     progress: 0,
+    createdAt: new Date().toISOString(),
     startedAt: new Date().toISOString(),
     ...input,
     droneId: input.droneId ?? "AEGIS-D01",
   };
   demoStore.missions.push(mission);
   appendEvent(mission.id, "MISSION_CREATED", input, req.actor!.id);
+  const io = req.app.get("io") as Server | undefined;
+  io?.to("admin").emit("MISSION_CREATED", mission);
   res.status(201).json({ data: mission });
 });
 apiRouter.get("/missions/:id/waypoints", async (req, res) =>
@@ -362,39 +597,328 @@ apiRouter.get("/missions/:id/waypoints", async (req, res) =>
         : demoStore.waypoints.filter((w) => w.missionId === req.params.id),
   }),
 );
-apiRouter.put(
+apiRouter.put("/missions/:id/waypoints", requireRole("operator", "commander"), (req, res) => {
+  if (env.DATA_MODE === "live")
+    return res.status(503).json({
+      error: {
+        code: "LIVE_OPERATION_UNAVAILABLE",
+        message: "Live route updates are unavailable until their database workflow is configured",
+      },
+    });
+  const points = z
+    .array(
+      z.object({
+        id: z.string(),
+        sequence: z.number().int().nonnegative(),
+        name: z.string(),
+        kind: z.string(),
+        lat: z.number(),
+        lng: z.number(),
+        altitude: z.number().nonnegative(),
+        status: z.string(),
+      }),
+    )
+    .parse(req.body);
+  demoStore.waypoints = demoStore.waypoints.filter((w) => w.missionId !== req.params.id);
+  demoStore.waypoints.push(
+    ...(points.map((p) => ({ ...p, missionId: req.params.id })) as typeof demoStore.waypoints),
+  );
+  appendEvent(String(req.params.id), "ROUTE_UPDATED", { count: points.length }, req.actor!.id);
+  res.json({ data: points });
+});
+const missionEvent = (req: Request, event: string, data: unknown) => {
+  const io = req.app.get("io") as Server | undefined;
+  io?.to(`mission:${String(req.params.id)}`).emit(event, data);
+  io?.to("admin").emit(event, data);
+};
+const requireDemoEditableMission = (id: string) => {
+  const mission = demoStore.missions.find((candidate) => candidate.id === id);
+  if (!mission)
+    throw Object.assign(new Error("Mission not found"), { status: 404, code: "MISSION_NOT_FOUND" });
+  if (!missionIsEditable(String(mission.status)))
+    throw Object.assign(new Error("Mission route is locked"), {
+      status: 409,
+      code: "MISSION_LOCKED",
+    });
+  return mission;
+};
+apiRouter.post(
   "/missions/:id/waypoints",
-  requireRole("operator", "commander", "admin"),
-  (req, res) => {
+  requireRole("operator", "commander"),
+  async (req, res) => {
+    const point = missionWaypointSchema.parse(req.body);
+    let data;
     if (env.DATA_MODE === "live")
-      return res.status(503).json({
-        error: {
-          code: "LIVE_OPERATION_UNAVAILABLE",
-          message: "Live route updates are unavailable until their database workflow is configured",
-        },
-      });
-    const points = z
-      .array(
-        z.object({
-          id: z.string(),
-          sequence: z.number().int().nonnegative(),
-          name: z.string(),
-          kind: z.string(),
-          lat: z.number(),
-          lng: z.number(),
-          altitude: z.number().nonnegative(),
-          status: z.string(),
-        }),
-      )
-      .parse(req.body);
-    demoStore.waypoints = demoStore.waypoints.filter((w) => w.missionId !== req.params.id);
-    demoStore.waypoints.push(
-      ...(points.map((p) => ({ ...p, missionId: req.params.id })) as typeof demoStore.waypoints),
-    );
-    appendEvent(String(req.params.id), "ROUTE_UPDATED", { count: points.length }, req.actor!.id);
-    res.json({ data: points });
+      data = await repositories.missions.addWaypoint(
+        String(req.params.id),
+        point,
+        req.actor!.id,
+        req.actor!.role,
+      );
+    else {
+      requireDemoEditableMission(String(req.params.id));
+      const current = demoStore.waypoints.filter((w) => w.missionId === req.params.id);
+      const kind =
+        point.action === "NAVIGATE"
+          ? "WAYPOINT"
+          : point.action === "RETURN_HOME"
+            ? "RETURN"
+            : point.action;
+      demoStore.waypoints.push({
+        id: randomUUID(),
+        missionId: String(req.params.id),
+        sequence: current.length + 1,
+        name: point.name,
+        kind,
+        status: "PENDING",
+        lat: point.lat,
+        lng: point.lng,
+        altitude: point.altitude,
+      } as (typeof demoStore.waypoints)[number]);
+      data = demoStore.waypoints.filter((w) => w.missionId === req.params.id);
+      appendEvent(String(req.params.id), "WAYPOINT_ADDED", point, req.actor!.id);
+    }
+    missionEvent(req, "WAYPOINT_ADDED", data);
+    res.status(201).json({ data });
   },
 );
+apiRouter.patch(
+  "/missions/:id/waypoints/:waypointId",
+  requireRole("operator", "commander"),
+  async (req, res) => {
+    const point = missionWaypointSchema.parse(req.body);
+    let data;
+    if (env.DATA_MODE === "live")
+      data = await repositories.missions.updateWaypoint(
+        String(req.params.id),
+        String(req.params.waypointId),
+        point,
+        req.actor!.id,
+        req.actor!.role,
+      );
+    else {
+      requireDemoEditableMission(String(req.params.id));
+      const waypoint = demoStore.waypoints.find(
+        (w) => w.id === req.params.waypointId && w.missionId === req.params.id,
+      );
+      if (!waypoint)
+        throw Object.assign(new Error("Waypoint not found"), {
+          status: 404,
+          code: "WAYPOINT_NOT_FOUND",
+        });
+      Object.assign(waypoint, {
+        name: point.name,
+        lat: point.lat,
+        lng: point.lng,
+        altitude: point.altitude,
+      });
+      data = demoStore.waypoints.filter((w) => w.missionId === req.params.id);
+      appendEvent(String(req.params.id), "WAYPOINT_UPDATED", point, req.actor!.id);
+    }
+    missionEvent(req, "WAYPOINT_UPDATED", data);
+    res.json({ data });
+  },
+);
+apiRouter.delete(
+  "/missions/:id/waypoints/:waypointId",
+  requireRole("operator", "commander"),
+  async (req, res) => {
+    let data;
+    if (env.DATA_MODE === "live")
+      data = await repositories.missions.deleteWaypoint(
+        String(req.params.id),
+        String(req.params.waypointId),
+        req.actor!.id,
+        req.actor!.role,
+      );
+    else {
+      requireDemoEditableMission(String(req.params.id));
+      demoStore.waypoints = demoStore.waypoints.filter(
+        (w) => !(w.id === req.params.waypointId && w.missionId === req.params.id),
+      );
+      data = demoStore.waypoints
+        .filter((w) => w.missionId === req.params.id)
+        .map((w, index) => Object.assign(w, { sequence: index + 1 }));
+      appendEvent(String(req.params.id), "WAYPOINT_DELETED", {}, req.actor!.id);
+    }
+    missionEvent(req, "WAYPOINT_DELETED", data);
+    res.json({ data });
+  },
+);
+apiRouter.post(
+  "/missions/:id/validate-route",
+  requireRole("operator", "commander"),
+  async (req, res) => {
+    let data;
+    if (env.DATA_MODE === "live")
+      data = await repositories.missions.validateRoute(
+        String(req.params.id),
+        req.actor!.id,
+        req.actor!.role,
+      );
+    else {
+      const mission = requireDemoEditableMission(String(req.params.id));
+      data = validateMissionRoute(
+        demoStore.waypoints
+          .filter((w) => w.missionId === req.params.id)
+          .map((w) => ({ lat: w.lat, lng: w.lng, altitude: w.altitude })),
+      );
+      Object.assign(mission, {
+        routeValidationStatus: data.valid ? "VALID" : "REJECTED",
+        routeValidationDetail: data,
+      });
+      appendEvent(String(req.params.id), "ROUTE_UPDATED", data, req.actor!.id);
+    }
+    missionEvent(req, "ROUTE_UPDATED", data);
+    res.status(data.valid ? 200 : 409).json({ data });
+  },
+);
+apiRouter.post("/missions/:id/assign", requireRole("commander"), async (req, res) => {
+  const { operatorId } = z.object({ operatorId: z.string().min(1) }).parse(req.body);
+  let data;
+  if (env.DATA_MODE === "live")
+    data = await repositories.missions.assign(
+      String(req.params.id),
+      operatorId,
+      req.actor!.id,
+      req.actor!.role,
+    );
+  else {
+    data = requireDemoEditableMission(String(req.params.id));
+    const assignee = demoStore.users.find(
+      (user) =>
+        user.id === operatorId &&
+        user.status === "ACTIVE" &&
+        ["operator", "commander"].includes(user.role),
+    );
+    if (!assignee)
+      throw Object.assign(new Error("Invalid mission assignee"), {
+        status: 409,
+        code: "INVALID_MISSION_ASSIGNEE",
+      });
+    Object.assign(data, { assignedTo: operatorId });
+    appendEvent(String(req.params.id), "MISSION_ASSIGNED", { operatorId }, req.actor!.id);
+  }
+  missionEvent(req, "MISSION_ASSIGNED", data);
+  res.json({ data });
+});
+const missionTransition = async (req: Request, to: MissionWorkflowStatus, note?: string) => {
+  let data;
+  if (env.DATA_MODE === "live")
+    data = await repositories.missions.transition(
+      String(req.params.id),
+      to,
+      req.actor!.id,
+      req.actor!.role,
+      note,
+    );
+  else {
+    const mission = demoStore.missions.find((candidate) => candidate.id === req.params.id);
+    if (!mission)
+      throw Object.assign(new Error("Mission not found"), {
+        status: 404,
+        code: "MISSION_NOT_FOUND",
+      });
+    const from = String(mission.status) as MissionWorkflowStatus;
+    assertMissionTransition(from, to);
+    const record = mission as Record<string, unknown>;
+    if (to === "PENDING" && record.routeValidationStatus !== "VALID")
+      throw Object.assign(new Error("Route must pass server validation"), {
+        status: 409,
+        code: "ROUTE_NOT_VALIDATED",
+      });
+    if (to === "AUTHORIZED" && (!record.assignedTo || record.routeValidationStatus !== "VALID"))
+      throw Object.assign(new Error("Mission not ready"), {
+        status: 409,
+        code: "MISSION_NOT_READY",
+      });
+    if (to === "DISPATCHED")
+      throw Object.assign(new Error("No drone provider connected"), {
+        status: 503,
+        code: "DRONE_NOT_CONNECTED",
+      });
+    Object.assign(mission, { status: to });
+    appendEvent(String(req.params.id), `MISSION_${to}`, { from, to, note }, req.actor!.id);
+    data = mission;
+  }
+  missionEvent(req, `MISSION_${to}`, data);
+  return data;
+};
+apiRouter.post("/missions/:id/submit", requireRole("operator", "commander"), async (req, res) =>
+  res.json({ data: await missionTransition(req, "PENDING") }),
+);
+apiRouter.post("/missions/:id/authorize", requireRole("commander"), async (req, res) =>
+  res.json({ data: await missionTransition(req, "AUTHORIZED") }),
+);
+apiRouter.post("/missions/:id/dispatch", requireRole("commander"), async (req, res) => {
+  if (env.DRONE_PROVIDER === "simulator")
+    return res.json({ data: await dispatchToDrone(String(req.params.id), req.actor!.id) });
+  return res.json({ data: await missionTransition(req, "DISPATCHED") });
+});
+apiRouter.get("/missions/:id/drone-commands", async (req, res) =>
+  res.json({
+    data:
+      env.DATA_MODE === "demo" ? [] : await repositories.drones.listCommands(String(req.params.id)),
+  }),
+);
+apiRouter.get("/missions/:id/telemetry", async (req, res) =>
+  res.json({
+    data:
+      env.DATA_MODE === "demo"
+        ? []
+        : await repositories.drones.listTelemetry(String(req.params.id)),
+  }),
+);
+apiRouter.get("/missions/:id/delivery-evidence", async (req, res) =>
+  res.json({
+    data:
+      env.DATA_MODE === "demo"
+        ? demoStore.deliveryEvidence.filter((item) => item.missionId === req.params.id)
+        : await repositories.rescueWorkflow.listDeliveryEvidence(String(req.params.id)),
+  }),
+);
+apiRouter.post(
+  "/missions/:id/drone-commands",
+  requireRole("operator", "commander"),
+  async (req, res) => {
+    const { command } = z
+      .object({
+        command: z.enum([
+          "TAKEOFF",
+          "LAND",
+          "HOVER",
+          "GOTO",
+          "START_MISSION",
+          "PAUSE_MISSION",
+          "RESUME_MISSION",
+          "RETURN_HOME",
+          "CANCEL_MISSION",
+        ]),
+      })
+      .parse(req.body);
+    res.status(202).json({
+      data: await sendDroneCommand({
+        missionId: String(req.params.id),
+        actorId: req.actor!.id,
+        command,
+      }),
+    });
+  },
+);
+apiRouter.post("/missions/:id/start", requireRole("operator", "commander"), async (req, res) =>
+  res.json({ data: await missionTransition(req, "IN_PROGRESS") }),
+);
+apiRouter.post("/missions/:id/complete", requireRole("operator", "commander"), async (req, res) =>
+  res.json({ data: await missionTransition(req, "COMPLETED") }),
+);
+apiRouter.post("/missions/:id/fail", requireRole("operator", "commander"), async (req, res) => {
+  const { reason } = z.object({ reason: z.string().min(10) }).parse(req.body);
+  res.json({ data: await missionTransition(req, "FAILED", reason) });
+});
+apiRouter.post("/missions/:id/cancel", requireRole("commander"), async (req, res) => {
+  const { reason } = z.object({ reason: z.string().min(10) }).parse(req.body);
+  res.json({ data: await missionTransition(req, "CANCELLED", reason) });
+});
 apiRouter.get("/missions/:id/alerts", async (req, res) =>
   res.json({
     data:
@@ -403,30 +927,171 @@ apiRouter.get("/missions/:id/alerts", async (req, res) =>
         : demoStore.alerts.filter((a) => a.missionId === req.params.id),
   }),
 );
-apiRouter.patch(
-  "/alerts/:id/acknowledge",
-  requireRole("operator", "commander", "admin"),
-  (req, res) => {
-    if (env.DATA_MODE === "live")
-      return res.status(503).json({
-        error: {
-          code: "LIVE_OPERATION_UNAVAILABLE",
-          message: "Live alert acknowledgement is unavailable until persistence is configured",
-        },
-      });
-    const alert = demoStore.alerts.find((a) => a.id === req.params.id);
-    if (!alert)
-      return res
-        .status(404)
-        .json({ error: { code: "ALERT_NOT_FOUND", message: "Alert not found" } });
-    Object.assign(alert, {
-      status: "ACKNOWLEDGED",
-      acknowledgedBy: req.actor!.id,
-      acknowledgedAt: new Date().toISOString(),
-    });
-    res.json({ data: alert });
-  },
+apiRouter.get("/alerts/:id", async (req, res) => {
+  const alert =
+    env.DATA_MODE === "live"
+      ? await repositories.rescueWorkflow.getAlert(String(req.params.id))
+      : demoStore.alerts.find((item) => item.id === req.params.id);
+  if (!alert)
+    return res.status(404).json({ error: { code: "ALERT_NOT_FOUND", message: "Alert not found" } });
+  res.json({ data: alert });
+});
+apiRouter.get("/admin/alerts", requireRole("admin"), async (_req, res) => {
+  const alerts =
+    env.DATA_MODE === "live"
+      ? await repositories.rescueWorkflow.listAllAlerts(100)
+      : demoStore.alerts.slice(0, 100);
+  res.json({ data: alerts });
+});
+apiRouter.get("/admin/detections", requireRole("admin"), async (_req, res) =>
+  res.json({
+    data:
+      env.DATA_MODE === "live"
+        ? await repositories.rescueWorkflow.listRecentDetections()
+        : demoStore.detections.slice(0, 100),
+  }),
 );
+
+const transitionAlert = async (
+  req: Request,
+  requestedStatus: AlertStatus,
+  options: { assignedTo?: string; note?: string } = {},
+) => {
+  let alert: Record<string, unknown>;
+  if (env.DATA_MODE === "live") {
+    alert = await repositories.rescueWorkflow.transitionAlert({
+      alertId: String(req.params.id),
+      requestedStatus,
+      actorId: req.actor!.id,
+      actorRole: req.actor!.role as "operator" | "commander",
+      ...options,
+    });
+  } else {
+    const stored = demoStore.alerts.find((item) => item.id === req.params.id);
+    if (!stored)
+      throw Object.assign(new Error("Alert not found"), { status: 404, code: "ALERT_NOT_FOUND" });
+    const previousStatus = normalizeLegacyAlertStatus(String(stored.status));
+    assertAlertTransition(previousStatus, requestedStatus);
+    if (requestedStatus === "ASSIGNED") {
+      if (req.actor!.role !== "commander")
+        throw Object.assign(new Error("Only a commander may assign alerts."), {
+          status: 403,
+          code: "FORBIDDEN",
+        });
+      const assignee = demoStore.users.find((user) => user.id === options.assignedTo);
+      if (
+        !assignee ||
+        assignee.status !== "ACTIVE" ||
+        !["operator", "commander"].includes(assignee.role)
+      )
+        throw Object.assign(new Error("Alert assignee must be an active operator or commander."), {
+          status: 409,
+          code: "INVALID_ALERT_ASSIGNEE",
+        });
+    }
+    if (
+      ["IN_PROGRESS", "RESOLVED"].includes(requestedStatus) &&
+      req.actor!.role === "operator" &&
+      stored.assignedTo !== req.actor!.id
+    )
+      throw Object.assign(new Error("Only the assigned operator may update this alert."), {
+        status: 403,
+        code: "ALERT_NOT_ASSIGNED_TO_ACTOR",
+      });
+    const now = new Date().toISOString();
+    Object.assign(stored, { status: requestedStatus, updatedAt: now });
+    if (requestedStatus === "ACKNOWLEDGED")
+      Object.assign(stored, { acknowledgedBy: req.actor!.id, acknowledgedAt: now });
+    if (requestedStatus === "ASSIGNED")
+      Object.assign(stored, {
+        assignedTo: options.assignedTo,
+        assignedAt: now,
+        assignedToName: demoStore.users.find((user) => user.id === options.assignedTo)?.displayName,
+      });
+    if (requestedStatus === "IN_PROGRESS")
+      Object.assign(stored, { startedBy: req.actor!.id, startedAt: now });
+    if (requestedStatus === "RESOLVED")
+      Object.assign(stored, {
+        resolvedBy: req.actor!.id,
+        resolvedAt: now,
+        resolutionNote: options.note,
+      });
+    if (requestedStatus === "ESCALATED")
+      Object.assign(stored, {
+        escalatedBy: req.actor!.id,
+        escalatedAt: now,
+        escalationReason: options.note,
+      });
+    if (requestedStatus === "CANCELLED")
+      Object.assign(stored, {
+        cancelledBy: req.actor!.id,
+        cancelledAt: now,
+        cancellationReason: options.note,
+      });
+    const action = requestedStatus === "IN_PROGRESS" ? "ALERT_STARTED" : `ALERT_${requestedStatus}`;
+    appendEvent(
+      String(stored.missionId),
+      action,
+      { alertId: stored.id, previousStatus, newStatus: requestedStatus, ...options },
+      req.actor!.id,
+    );
+    demoStore.auditEvents.unshift({
+      id: randomUUID(),
+      userId: req.actor!.id,
+      role: req.actor!.role,
+      action,
+      missionId: stored.missionId,
+      targetId: stored.id,
+      result: "SUCCESS",
+      metadata: { previousStatus, newStatus: requestedStatus, ...options },
+      occurredAt: now,
+    });
+    alert = stored;
+  }
+  const eventName =
+    requestedStatus === "IN_PROGRESS" ? "ALERT_IN_PROGRESS" : `ALERT_${requestedStatus}`;
+  const io = req.app.get("io") as Server | undefined;
+  io?.to(`mission:${String(alert.missionId)}`).emit(eventName, {
+    alertId: alert.id,
+    missionId: alert.missionId,
+    status: requestedStatus,
+  });
+  io?.to("admin").emit(eventName, {
+    alertId: alert.id,
+    missionId: alert.missionId,
+    status: requestedStatus,
+  });
+  return alert;
+};
+
+apiRouter.post("/alerts/:id/acknowledge", requireRole("operator", "commander"), async (req, res) =>
+  res.json({ data: await transitionAlert(req, "ACKNOWLEDGED") }),
+);
+// Keep the original PATCH route as a backwards-compatible transport alias.
+apiRouter.patch("/alerts/:id/acknowledge", requireRole("operator", "commander"), async (req, res) =>
+  res.json({ data: await transitionAlert(req, "ACKNOWLEDGED") }),
+);
+apiRouter.post("/alerts/:id/assign", requireRole("commander"), async (req, res) => {
+  const { operatorId } = z.object({ operatorId: z.string().min(1).max(64) }).parse(req.body);
+  res.json({ data: await transitionAlert(req, "ASSIGNED", { assignedTo: operatorId }) });
+});
+apiRouter.post("/alerts/:id/start", requireRole("operator", "commander"), async (req, res) =>
+  res.json({ data: await transitionAlert(req, "IN_PROGRESS") }),
+);
+apiRouter.post("/alerts/:id/resolve", requireRole("operator", "commander"), async (req, res) => {
+  const { resolutionNote } = z
+    .object({ resolutionNote: z.string().trim().min(10).max(1000) })
+    .parse(req.body);
+  res.json({ data: await transitionAlert(req, "RESOLVED", { note: resolutionNote }) });
+});
+apiRouter.post("/alerts/:id/escalate", requireRole("commander"), async (req, res) => {
+  const { reason } = z.object({ reason: z.string().trim().min(10).max(1000) }).parse(req.body);
+  res.json({ data: await transitionAlert(req, "ESCALATED", { note: reason }) });
+});
+apiRouter.post("/alerts/:id/cancel", requireRole("commander"), async (req, res) => {
+  const { reason } = z.object({ reason: z.string().trim().min(10).max(1000) }).parse(req.body);
+  res.json({ data: await transitionAlert(req, "CANCELLED", { note: reason }) });
+});
 apiRouter.get("/missions/:id/detections", async (req, res) =>
   res.json({
     data:
@@ -468,77 +1133,88 @@ export const rescueDetectionSchema = z.object({
       source: z.enum(["webcam", "image", "video"]),
       activity: z.enum(["movement_detected", "stationary", "no_track_available"]),
       status: z.literal("awaiting_verification"),
+      firstSeen: z.string().datetime().optional(),
+      lastSeen: z.string().datetime().optional(),
+      frameCount: z.number().int().positive().default(1),
+      modelName: z.string().min(1).max(120).default("YOLOv10n"),
+      modelVersion: z.string().min(1).max(160).default("legacy-client"),
     })
     .refine((detection) => detection.objectType === detection.className, {
       message: "Model class name and object type must match",
     }),
 });
 
-apiRouter.post(
-  "/rescue-detections",
-  requireRole("operator", "commander", "admin"),
-  async (req, res) => {
-    const input = rescueDetectionSchema.parse(req.body);
-    if (env.DATA_MODE === "live" && input.location.source === "simulated")
-      return res.status(409).json({
-        error: {
-          code: "LIVE_LOCATION_REQUIRED",
-          message: "Live mode requires a confirmed camera-device or drone GNSS location",
-        },
-      });
-    const stored = {
-      id: input.detection.detectionId,
-      missionId: input.missionId,
-      class: input.detection.objectType,
-      classId: input.detection.classId,
-      className: input.detection.className,
-      confidence: input.detection.confidence,
-      needsReview: input.detection.needsReview,
-      activity: input.detection.activity,
-      source: input.detection.source,
-      bbox: input.detection.bbox,
-      status: input.detection.status,
-      simulatedLocation: input.location.source === "simulated",
-      locationSource: input.location.source,
-      accuracyMeters: input.location.accuracyMeters,
-      locationTimestamp: input.location.timestamp,
-      operatorConfirmed: input.location.operatorConfirmed,
-      lat: input.location.lat,
-      lng: input.location.lng,
-      timestamp: input.detection.timestamp,
-      trackId: input.detection.trackId,
-    };
-    const existing = demoStore.detections.find((item) => item.id === stored.id);
-    if (existing) {
-      const priorStatus = existing.status;
-      Object.assign(existing, stored);
-      if (priorStatus !== "awaiting_verification") existing.status = priorStatus;
-    } else demoStore.detections.unshift(stored);
-    appendEvent(input.missionId, "RESCUE_DETECTION_AWAITING_VERIFICATION", stored, req.actor!.id);
-    if (env.DATA_MODE === "live") {
-      await repositories.rescueWorkflow.saveDetection(stored);
-      await repositories.missions.appendEvent(
-        input.missionId,
-        "RESCUE_DETECTION_AWAITING_VERIFICATION",
-        stored,
-        req.actor!.id,
-      );
-    }
-    (req.app.get("io") as Server | undefined)
-      ?.to(`mission:${input.missionId}`)
-      .emit("rescue:detection", stored);
-    res.status(existing ? 200 : 201).json({ data: stored });
-  },
-);
+apiRouter.post("/rescue-detections", requireRole("operator", "commander"), async (req, res) => {
+  const input = rescueDetectionSchema.parse(req.body);
+  if (env.DATA_MODE === "live" && input.location.source === "simulated")
+    return res.status(409).json({
+      error: {
+        code: "LIVE_LOCATION_REQUIRED",
+        message: "Live mode requires a confirmed camera-device or drone GNSS location",
+      },
+    });
+  const stored = {
+    id: input.detection.detectionId,
+    missionId: input.missionId,
+    class: input.detection.objectType,
+    classId: input.detection.classId,
+    className: input.detection.className,
+    confidence: input.detection.confidence,
+    needsReview: input.detection.needsReview,
+    activity: input.detection.activity,
+    source: input.detection.source,
+    bbox: input.detection.bbox,
+    status: input.detection.status,
+    simulatedLocation: input.location.source === "simulated",
+    locationSource: input.location.source,
+    accuracyMeters: input.location.accuracyMeters,
+    locationTimestamp: input.location.timestamp,
+    operatorConfirmed: input.location.operatorConfirmed,
+    lat: input.location.lat,
+    lng: input.location.lng,
+    timestamp: input.detection.timestamp,
+    trackId: input.detection.trackId,
+    firstSeen: input.detection.firstSeen ?? input.detection.timestamp,
+    lastSeen: input.detection.lastSeen ?? input.detection.timestamp,
+    frameCount: input.detection.frameCount,
+    modelName: input.detection.modelName,
+    modelVersion: input.detection.modelVersion,
+    evidenceReference: input.detection.frameId,
+  };
+  const existing = demoStore.detections.find((item) => item.id === stored.id);
+  if (existing) {
+    const priorStatus = existing.status;
+    Object.assign(existing, stored);
+    if (priorStatus !== "awaiting_verification") existing.status = priorStatus;
+  } else demoStore.detections.unshift(stored);
+  appendEvent(input.missionId, "RESCUE_DETECTION_AWAITING_VERIFICATION", stored, req.actor!.id);
+  if (env.DATA_MODE === "live") {
+    await repositories.rescueWorkflow.saveDetection(stored);
+    await repositories.missions.appendEvent(
+      input.missionId,
+      "RESCUE_DETECTION_AWAITING_VERIFICATION",
+      stored,
+      req.actor!.id,
+    );
+  }
+  (req.app.get("io") as Server | undefined)
+    ?.to(`mission:${input.missionId}`)
+    .emit("rescue:detection", stored);
+  (req.app.get("io") as Server | undefined)
+    ?.to(`mission:${input.missionId}`)
+    .emit(existing ? "AI_DETECTION_UPDATED" : "AI_DETECTION_CREATED", stored);
+  res.status(existing ? 200 : 201).json({ data: stored });
+});
 
 apiRouter.post(
   "/rescue-detections/:id/verify",
-  requireRole("operator", "commander", "admin"),
+  requireRole("operator", "commander"),
   async (req, res) => {
-    const { decision, location } = z
+    const { decision, location, reason } = z
       .object({
         decision: z.enum(["confirmed_person", "needs_inspection", "false_detection"]),
         location: rescueLocationSchema.optional(),
+        reason: z.string().max(500).optional(),
       })
       .parse(req.body);
     const detection =
@@ -549,11 +1225,25 @@ apiRouter.post(
       return res.status(404).json({
         error: { code: "DETECTION_NOT_FOUND", message: "Detection not found" },
       });
+    if (
+      decision === "confirmed_person" &&
+      (detection.class !== "person" || Boolean(detection.needsReview))
+    )
+      return res.status(409).json({
+        error: {
+          code: "DETECTION_NOT_CONFIRMABLE",
+          message:
+            "Only a person detection above the configured confidence threshold can be confirmed.",
+        },
+      });
     const decidedAt = new Date().toISOString();
     Object.assign(detection, {
       status: decision,
       decidedBy: req.actor!.id,
       decidedAt,
+      verifiedBy: req.actor!.id,
+      verifiedAt: decidedAt,
+      verificationReason: reason ?? null,
       ...(location
         ? {
             lat: location.lat,
@@ -573,9 +1263,19 @@ apiRouter.post(
         decision,
         req.actor!.id,
         decidedAt,
+        reason,
       );
     }
     const missionId = String(detection.missionId);
+    (req.app.get("io") as Server | undefined)
+      ?.to(`mission:${missionId}`)
+      .emit("AI_VERIFICATION_UPDATED", {
+        detectionId: detection.id,
+        decision,
+        verifiedBy: req.actor!.id,
+        verifiedAt: decidedAt,
+        reason: reason ?? null,
+      });
     appendEvent(
       missionId,
       "RESCUE_DETECTION_OPERATOR_DECISION",
@@ -603,6 +1303,8 @@ apiRouter.post(
       alert = {
         id: randomUUID(),
         missionId,
+        detectionId: String(detection.id),
+        targetId: String(detection.id),
         severity: "CRITICAL",
         category: "Detection",
         title: "RESCUE ALERT - OPERATOR VERIFIED",
@@ -615,7 +1317,9 @@ apiRouter.post(
         locationTimestamp: detection.locationTimestamp,
         operatorConfirmed: detection.operatorConfirmed,
         verificationStatus: "VERIFIED - RESCUE ACTION REQUIRED",
-        status: "ACTIVE",
+        status: "CREATED",
+        createdBy: req.actor!.id,
+        createdByRole: req.actor!.role,
         createdAt: new Date().toISOString(),
         confidence: detection.confidence,
         activity: detection.activity,
@@ -623,25 +1327,14 @@ apiRouter.post(
       demoStore.alerts.unshift(alert);
       if (env.DATA_MODE === "live") await repositories.rescueWorkflow.saveAlert(alert);
       appendEvent(missionId, "RESCUE_ALERT_CREATED", alert, req.actor!.id);
-      if (env.DATA_MODE === "live")
-        await repositories.missions.appendEvent(
-          missionId,
-          "RESCUE_ALERT_CREATED",
-          alert,
-          req.actor!.id,
-        );
-      if (env.DATA_MODE === "live")
-        await repositories.auth.audit({
-          userId: req.actor!.id,
-          role: req.actor!.role,
-          action: "ALERT_CREATED",
-          missionId,
-          targetId: String(detection.id),
-          result: "SUCCESS",
-        });
-      (req.app.get("io") as Server | undefined)
-        ?.to(`mission:${missionId}`)
-        .emit("rescue:alert", alert);
+      const io = req.app.get("io") as Server | undefined;
+      io?.to(`mission:${missionId}`).emit("rescue:alert", alert);
+      io?.to(`mission:${missionId}`).emit("ALERT_CREATED", {
+        alertId: alert.id,
+        missionId,
+        status: "CREATED",
+      });
+      io?.to("admin").emit("ALERT_CREATED", { alertId: alert.id, missionId, status: "CREATED" });
     }
     res.json({ data: { detection, alert } });
   },
@@ -703,7 +1396,7 @@ apiRouter.get("/missions/:id/rescue-targets", async (req, res) => {
 
 apiRouter.post(
   "/rescue-supply-missions",
-  requireRole("operator", "commander", "admin"),
+  requireRole("operator", "commander"),
   async (req, res) => {
     const input = rescueSupplyMissionSchema.parse(req.body);
     const payload = calculatePayloadWeight(
@@ -888,85 +1581,71 @@ async function transitionSupplyMission(req: Request, res: Response, to: SupplyMi
   return res.json({ data: result });
 }
 
-apiRouter.post(
-  "/rescue-supply-missions/:id/authorize",
-  requireRole("commander", "admin"),
-  (req, res) => transitionSupplyMission(req, res, "AUTHORIZED"),
+apiRouter.post("/rescue-supply-missions/:id/authorize", requireRole("commander"), (req, res) =>
+  transitionSupplyMission(req, res, "AUTHORIZED"),
 );
-apiRouter.post(
-  "/rescue-supply-missions/:id/dispatch",
-  requireRole("commander", "admin"),
-  (req, res) => transitionSupplyMission(req, res, "DISPATCHED"),
+apiRouter.post("/rescue-supply-missions/:id/dispatch", requireRole("commander"), (req, res) =>
+  transitionSupplyMission(req, res, "DISPATCHED"),
 );
 apiRouter.post(
   "/rescue-supply-missions/:id/complete",
-  requireRole("commander", "admin"),
+  requireRole("commander"),
   async (req, res) => {
     return transitionSupplyMission(req, res, "DELIVERED");
   },
 );
-apiRouter.post("/rescue-supply-missions/:id/fail", requireRole("commander", "admin"), (req, res) =>
+apiRouter.post("/rescue-supply-missions/:id/fail", requireRole("commander"), (req, res) =>
   transitionSupplyMission(req, res, "FAILED"),
 );
-apiRouter.post(
-  "/rescue-supply-missions/:id/cancel",
-  requireRole("commander", "admin"),
-  (req, res) => transitionSupplyMission(req, res, "CANCELLED"),
+apiRouter.post("/rescue-supply-missions/:id/cancel", requireRole("commander"), (req, res) =>
+  transitionSupplyMission(req, res, "CANCELLED"),
 );
-apiRouter.post(
-  "/integrations/ai/detections",
-  requireRole("operator", "commander", "admin"),
-  (req, res) => {
-    if (env.DATA_MODE === "live")
-      return res.status(503).json({
-        error: {
-          code: "LIVE_OPERATION_UNAVAILABLE",
-          message:
-            "This AI adapter is unavailable until a persistent live ingestion source is configured",
-        },
-      });
-    const detection = validatedAiAdapter.ingest(req.body);
-    const existing = demoStore.detections.find((item) => item.id === detection.id);
-    if (existing) Object.assign(existing, detection);
-    else demoStore.detections.unshift(detection);
-    appendEvent(detection.missionId, "AI_DETECTION", {
-      detectionId: detection.id,
-      confidence: detection.confidence,
+apiRouter.post("/integrations/ai/detections", requireRole("operator", "commander"), (req, res) => {
+  if (env.DATA_MODE === "live")
+    return res.status(503).json({
+      error: {
+        code: "LIVE_OPERATION_UNAVAILABLE",
+        message:
+          "This AI adapter is unavailable until a persistent live ingestion source is configured",
+      },
     });
-    res.status(existing ? 200 : 201).json({ data: detection });
-  },
-);
-apiRouter.post(
-  "/integrations/telemetry",
-  requireRole("operator", "commander", "admin"),
-  (req, res) => {
-    if (env.DATA_MODE === "live")
-      return res.status(503).json({
-        error: {
-          code: "LIVE_OPERATION_UNAVAILABLE",
-          message:
-            "Legacy payload authorization is disabled in live mode; use rescue supply missions",
-        },
-      });
-    const sample = z
-      .object({
-        missionId: z.string(),
-        droneId: z.string(),
-        recordedAt: z.string().datetime(),
-        battery: z.number().min(0).max(100),
-        altitude: z.number(),
-        speed: z.number(),
-        lat: z.number(),
-        lng: z.number(),
-      })
-      .parse(req.body);
-    appendEvent(sample.missionId, "TELEMETRY_SAMPLE_ACCEPTED", {
-      droneId: sample.droneId,
-      recordedAt: sample.recordedAt,
+  const detection = validatedAiAdapter.ingest(req.body);
+  const existing = demoStore.detections.find((item) => item.id === detection.id);
+  if (existing) Object.assign(existing, detection);
+  else demoStore.detections.unshift(detection);
+  appendEvent(detection.missionId, "AI_DETECTION", {
+    detectionId: detection.id,
+    confidence: detection.confidence,
+  });
+  res.status(existing ? 200 : 201).json({ data: detection });
+});
+apiRouter.post("/integrations/telemetry", requireRole("operator", "commander"), (req, res) => {
+  if (env.DATA_MODE === "live")
+    return res.status(503).json({
+      error: {
+        code: "LIVE_OPERATION_UNAVAILABLE",
+        message:
+          "Legacy payload authorization is disabled in live mode; use rescue supply missions",
+      },
     });
-    res.status(202).json({ data: { accepted: true } });
-  },
-);
+  const sample = z
+    .object({
+      missionId: z.string(),
+      droneId: z.string(),
+      recordedAt: z.string().datetime(),
+      battery: z.number().min(0).max(100),
+      altitude: z.number(),
+      speed: z.number(),
+      lat: z.number(),
+      lng: z.number(),
+    })
+    .parse(req.body);
+  appendEvent(sample.missionId, "TELEMETRY_SAMPLE_ACCEPTED", {
+    droneId: sample.droneId,
+    recordedAt: sample.recordedAt,
+  });
+  res.status(202).json({ data: { accepted: true } });
+});
 apiRouter.post("/navigation/validate", (req, res) => {
   const input = z
     .object({
@@ -1020,6 +1699,189 @@ apiRouter.get("/admin/users", requireRole("admin"), async (_req, res) => {
       : demoStore.users.map(({ passwordHash: _passwordHash, ...user }) => user);
   res.json({ data: users });
 });
+apiRouter.post("/admin/users", requireRole("admin"), async (req, res) => {
+  if (env.DATA_MODE !== "live")
+    return res
+      .status(409)
+      .json({ error: { code: "LIVE_ONLY", message: "Real users require LIVE mode" } });
+  if (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL)
+    return res.status(503).json({
+      error: {
+        code: "EMAIL_NOT_CONFIGURED",
+        message: "Email verification is temporarily unavailable. Please contact the administrator.",
+      },
+    });
+  const input = z
+    .object({
+      name: z.string().trim().min(2).max(120),
+      email: z
+        .string()
+        .email()
+        .transform((value) => value.toLowerCase()),
+      password: strongPassword,
+    })
+    .parse(req.body);
+  if (await repositories.auth.findUserByEmail(input.email))
+    return res.status(409).json({
+      error: { code: "ACCOUNT_EXISTS", message: "An account already exists for this email" },
+    });
+  const user = await repositories.auth.createUser({
+    id: randomUUID(),
+    email: input.email,
+    displayName: input.name,
+    passwordHash: await hash(input.password, 12),
+    createdBy: req.actor!.id,
+  });
+  if (!user) throw new Error("USER_CREATE_FAILED");
+  await repositories.auth.audit({
+    userId: req.actor!.id,
+    role: "admin",
+    action: "USER_CREATED",
+    result: "SUCCESS",
+    metadata: { targetUserId: user.id },
+  });
+  const io = req.app.get("io") as Server | undefined;
+  io?.to("admin").emit("USER_CREATED", {
+    userId: user.id,
+    email: user.email,
+    name: user.displayName,
+    status: user.status,
+  });
+  try {
+    await issueChallenge(user, "EMAIL_VERIFICATION");
+    await repositories.auth.audit({
+      userId: req.actor!.id,
+      role: "admin",
+      action: "OTP_SENT",
+      result: "SUCCESS",
+      metadata: { targetUserId: user.id },
+    });
+  } catch {
+    await repositories.auth.audit({
+      userId: req.actor!.id,
+      role: "admin",
+      action: "OTP_SEND_FAILED",
+      result: "FAILED",
+      metadata: { targetUserId: user.id },
+    });
+    return res.status(202).json({
+      data: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        role: "unassigned",
+        status: "PENDING_EMAIL_VERIFICATION",
+        emailSent: false,
+      },
+      error: {
+        code: "OTP_SEND_FAILED",
+        message:
+          "User created, but verification email delivery failed. Use Resend Verification Email.",
+      },
+    });
+  }
+  res.status(201).json({
+    data: {
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      role: "unassigned",
+      status: "PENDING_EMAIL_VERIFICATION",
+      emailSent: true,
+    },
+  });
+});
+apiRouter.delete("/admin/users/:id", requireRole("admin"), async (req, res) => {
+  z.object({ confirmation: z.literal("DELETE") }).parse(req.body);
+  const userId = String(req.params.id);
+  if (userId === req.actor!.id)
+    return res.status(403).json({
+      error: {
+        code: "SELF_DELETE_NOT_ALLOWED",
+        message: "Administrators cannot delete themselves",
+      },
+    });
+
+  if (env.DATA_MODE === "live") {
+    const deleted = await repositories.auth.deleteSuspendedUser(userId, req.actor!.id);
+    (req.app.get("io") as Server | undefined)?.to("admin").emit("USER_DELETED", deleted);
+    return res.json({ data: deleted });
+  }
+
+  const index = demoStore.users.findIndex((candidate) => candidate.id === userId);
+  if (index < 0)
+    return res
+      .status(404)
+      .json({ error: { code: "USER_NOT_FOUND", message: "User account was not found" } });
+  const target = demoStore.users[index]!;
+  if (target.status !== "SUSPENDED")
+    return res.status(409).json({
+      error: {
+        code: "USER_MUST_BE_SUSPENDED",
+        message: "Only suspended users can be permanently deleted",
+      },
+    });
+  demoStore.users.splice(index, 1);
+  const deleted = { userId, deletedAt: new Date().toISOString() };
+  demoStore.auditEvents.unshift({
+    id: randomUUID(),
+    userId: req.actor!.id,
+    role: "admin",
+    action: "USER_DELETED",
+    targetId: userId,
+    result: "SUCCESS",
+    metadata: {
+      deletedUserId: userId,
+      deletedUserRole: target.role,
+      previousStatus: "SUSPENDED",
+      deletedBy: req.actor!.id,
+      deletedAt: deleted.deletedAt,
+    },
+    occurredAt: deleted.deletedAt,
+  });
+  (req.app.get("io") as Server | undefined)?.to("admin").emit("USER_DELETED", deleted);
+  return res.json({ data: deleted });
+});
+apiRouter.post("/admin/users/:id/resend-verification", requireRole("admin"), async (req, res) => {
+  if (env.DATA_MODE !== "live")
+    return res
+      .status(409)
+      .json({ error: { code: "LIVE_ONLY", message: "Real email requires LIVE mode" } });
+  const user = await repositories.auth.findUserById(String(req.params.id));
+  if (!user)
+    return res.status(404).json({ error: { code: "USER_NOT_FOUND", message: "User not found" } });
+  if (user.emailVerifiedAt || user.status !== "PENDING_EMAIL_VERIFICATION")
+    return res
+      .status(409)
+      .json({ error: { code: "ALREADY_VERIFIED", message: "Email is already verified." } });
+  try {
+    await issueChallenge(user, "EMAIL_VERIFICATION");
+    await repositories.auth.audit({
+      userId: req.actor!.id,
+      role: "admin",
+      action: "OTP_RESENT",
+      result: "SUCCESS",
+      metadata: { targetUserId: user.id },
+    });
+    res.status(202).json({ data: { message: "Verification email sent." } });
+  } catch (error) {
+    await repositories.auth.audit({
+      userId: req.actor!.id,
+      role: "admin",
+      action: "OTP_SEND_FAILED",
+      result: "FAILED",
+      metadata: { targetUserId: user.id },
+    });
+    const deliveryError = error as { code?: string; message?: string };
+    res.status(503).json({
+      error: {
+        code: deliveryError.code ?? "EMAIL_DELIVERY_FAILED",
+        message:
+          deliveryError.message ?? "The email provider could not deliver the verification message.",
+      },
+    });
+  }
+});
 apiRouter.get("/admin/audit-events", requireRole("admin"), async (_req, res) => {
   if (env.DATA_MODE !== "live") return res.json({ data: demoStore.auditEvents.slice(0, 200) });
   res.json({ data: await repositories.auth.listAuditEvents(200) });
@@ -1027,8 +1889,8 @@ apiRouter.get("/admin/audit-events", requireRole("admin"), async (_req, res) => 
 apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
   const input = z
     .object({
-      role: z.enum(["observer", "operator", "commander", "admin"]),
-      status: z.enum(["PENDING_VERIFICATION", "PENDING_APPROVAL", "ACTIVE", "DISABLED", "LOCKED"]),
+      role: z.enum(["observer", "operator", "commander"]),
+      status: z.enum(["ACTIVE", "SUSPENDED", "DISABLED"]),
       missionId: z.string().min(1).optional(),
     })
     .parse(req.body);
@@ -1036,14 +1898,22 @@ apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
     const target = await repositories.auth.findUserById(String(req.params.id));
     if (!target)
       return res.status(404).json({ error: { code: "USER_NOT_FOUND", message: "User not found" } });
-    if (input.status === "ACTIVE" && target.status === "PENDING_VERIFICATION")
+    if (input.status === "ACTIVE" && !target.emailVerifiedAt)
       return res.status(409).json({
         error: {
           code: "EMAIL_VERIFICATION_REQUIRED",
           message: "Email verification is required before approval",
         },
       });
-    await repositories.auth.updateUser(String(req.params.id), input.role, input.status);
+    if (input.status === "ACTIVE") {
+      if (!(await repositories.auth.activateWithRole(String(req.params.id), input.role)))
+        return res.status(409).json({
+          error: {
+            code: "ACTIVATION_NOT_ALLOWED",
+            message: "Verified email and unassigned account are required before activation",
+          },
+        });
+    } else await repositories.auth.updateUser(String(req.params.id), input.role, input.status);
     if (input.status === "ACTIVE" && input.missionId)
       await repositories.missions.addMember(input.missionId, String(req.params.id));
   } else {
@@ -1060,10 +1930,15 @@ apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
       result: "SUCCESS",
       metadata: { targetUserId: req.params.id, ...input },
     });
-  (req.app.get("io") as Server | undefined)?.to("admin").emit("admin:user", {
-    type: "USER_ACCESS_CHANGED",
-    userId: req.params.id,
-  });
+  const adminRoom = (req.app.get("io") as Server | undefined)?.to("admin");
+  if (input.status === "ACTIVE") {
+    adminRoom?.emit("USER_ROLE_ASSIGNED", { userId: req.params.id, role: input.role });
+    adminRoom?.emit("USER_ACTIVATED", {
+      userId: req.params.id,
+      role: input.role,
+      status: "ACTIVE",
+    });
+  } else adminRoom?.emit("USER_SUSPENDED", { userId: req.params.id, status: input.status });
   res.json({ data: { id: req.params.id, ...input } });
 });
 apiRouter.put("/admin/settings/:key", requireRole("admin"), async (req, res) => {
@@ -1080,130 +1955,118 @@ apiRouter.put("/admin/settings/:key", requireRole("admin"), async (req, res) => 
   }
   res.json({ data: { key: req.params.key, value } });
 });
-apiRouter.post("/demo/reset", requireRole("commander", "admin"), (_req, res) => {
+apiRouter.post("/demo/reset", requireRole("commander"), (req, res) => {
   if (env.DATA_MODE !== "demo")
     return res
       .status(409)
       .json({ error: { code: "DEMO_ONLY", message: "Demo controls are disabled in live mode" } });
-  demoStore.alerts.length = 0;
-  demoStore.detections.length = 0;
-  demoStore.commands.length = 0;
-  demoStore.events.length = 0;
-  demoStore.authorizations.length = 0;
-  demoStore.rescueSupplyMissions.length = 0;
-  demoStore.deliveryEvidence.length = 0;
-  Object.assign(demoStore.missions[0]!, {
-    status: "ACTIVE",
-    progress: 0.42,
-    startedAt: new Date().toISOString(),
+  resetDemoStore();
+  demoStore.auditEvents.unshift({
+    id: randomUUID(),
+    userId: req.actor!.id,
+    role: req.actor!.role,
+    action: "DEMO_RESET",
+    result: "SUCCESS",
+    occurredAt: new Date().toISOString(),
+  });
+  (req.app.get("io") as Server | undefined)?.emit("DEMO_RESET", {
+    missionId: demoStore.missions[0]!.id,
   });
   res.json({ data: { reset: true } });
 });
 
-apiRouter.post(
-  "/payload-authorizations",
-  requireRole("operator", "commander", "admin"),
-  (req, res) => {
-    if (env.DATA_MODE === "live")
-      return res.status(503).json({
-        error: {
-          code: "LIVE_OPERATION_UNAVAILABLE",
-          message:
-            "Legacy payload authorization is disabled in live mode; use rescue supply missions",
-        },
-      });
-    const evidence = authorizationRequestSchema.parse(req.body);
-    const authorization = {
-      id: randomUUID(),
-      ...evidence,
-      requestedBy: req.actor!.id,
-      decision: "PENDING",
-      expiresAt: authorizationExpiresAt(),
-      createdAt: new Date().toISOString(),
-    };
-    demoStore.authorizations.push(authorization);
-    appendEvent(
-      evidence.missionId,
-      "PAYLOAD_AUTHORIZATION_REQUESTED",
-      { authorizationId: authorization.id },
-      req.actor!.id,
-    );
-    res.status(201).json({ data: authorization });
-  },
-);
-apiRouter.post(
-  "/payload-authorizations/:id/approve",
-  requireRole("commander", "admin"),
-  (req, res) => {
-    if (env.DATA_MODE === "live")
-      return res.status(503).json({
-        error: {
-          code: "LIVE_OPERATION_UNAVAILABLE",
-          message: "Live drone command transport has not been configured",
-        },
-      });
-    const authorization = demoStore.authorizations.find((a) => a.id === req.params.id);
-    if (!authorization)
-      return res
-        .status(404)
-        .json({ error: { code: "AUTHORIZATION_NOT_FOUND", message: "Authorization not found" } });
-    if (Date.parse(String(authorization.expiresAt)) < Date.now())
-      return res
-        .status(409)
-        .json({ error: { code: "AUTHORIZATION_EXPIRED", message: "Authorization expired" } });
-    Object.assign(authorization, {
-      decision: "AUTHORIZED",
-      decidedBy: req.actor!.id,
-      decidedAt: new Date().toISOString(),
+apiRouter.post("/payload-authorizations", requireRole("operator", "commander"), (req, res) => {
+  if (env.DATA_MODE === "live")
+    return res.status(503).json({
+      error: {
+        code: "LIVE_OPERATION_UNAVAILABLE",
+        message:
+          "Legacy payload authorization is disabled in live mode; use rescue supply missions",
+      },
     });
-    res.json({ data: authorization });
-  },
-);
-apiRouter.post(
-  "/missions/:id/commands",
-  requireRole("operator", "commander", "admin"),
-  (req, res) => {
-    const input = z
-      .object({
-        type: z.enum([
-          "START",
-          "PAUSE",
-          "RTH",
-          "MANUAL_OVERRIDE",
-          "ABORT",
-          "EMERGENCY_STOP",
-          "PAYLOAD_RELEASE",
-        ]),
-        idempotencyKey: z.string().min(8),
-        authorizationId: z.string().optional(),
-      })
-      .parse(req.body);
-    const prior = demoStore.commands.find(
-      (command) => command.idempotencyKey === input.idempotencyKey,
+  const evidence = authorizationRequestSchema.parse(req.body);
+  const authorization = {
+    id: randomUUID(),
+    ...evidence,
+    requestedBy: req.actor!.id,
+    decision: "PENDING",
+    expiresAt: authorizationExpiresAt(),
+    createdAt: new Date().toISOString(),
+  };
+  demoStore.authorizations.push(authorization);
+  appendEvent(
+    evidence.missionId,
+    "PAYLOAD_AUTHORIZATION_REQUESTED",
+    { authorizationId: authorization.id },
+    req.actor!.id,
+  );
+  res.status(201).json({ data: authorization });
+});
+apiRouter.post("/payload-authorizations/:id/approve", requireRole("commander"), (req, res) => {
+  if (env.DATA_MODE === "live")
+    return res.status(503).json({
+      error: {
+        code: "LIVE_OPERATION_UNAVAILABLE",
+        message: "Live drone command transport has not been configured",
+      },
+    });
+  const authorization = demoStore.authorizations.find((a) => a.id === req.params.id);
+  if (!authorization)
+    return res
+      .status(404)
+      .json({ error: { code: "AUTHORIZATION_NOT_FOUND", message: "Authorization not found" } });
+  if (Date.parse(String(authorization.expiresAt)) < Date.now())
+    return res
+      .status(409)
+      .json({ error: { code: "AUTHORIZATION_EXPIRED", message: "Authorization expired" } });
+  Object.assign(authorization, {
+    decision: "AUTHORIZED",
+    decidedBy: req.actor!.id,
+    decidedAt: new Date().toISOString(),
+  });
+  res.json({ data: authorization });
+});
+apiRouter.post("/missions/:id/commands", requireRole("operator", "commander"), (req, res) => {
+  const input = z
+    .object({
+      type: z.enum([
+        "START",
+        "PAUSE",
+        "RTH",
+        "MANUAL_OVERRIDE",
+        "ABORT",
+        "EMERGENCY_STOP",
+        "PAYLOAD_RELEASE",
+      ]),
+      idempotencyKey: z.string().min(8),
+      authorizationId: z.string().optional(),
+    })
+    .parse(req.body);
+  const prior = demoStore.commands.find(
+    (command) => command.idempotencyKey === input.idempotencyKey,
+  );
+  if (prior) return res.json({ data: prior });
+  if (input.type === "PAYLOAD_RELEASE") {
+    const auth = demoStore.authorizations.find(
+      (a) => a.id === input.authorizationId && a.decision === "AUTHORIZED",
     );
-    if (prior) return res.json({ data: prior });
-    if (input.type === "PAYLOAD_RELEASE") {
-      const auth = demoStore.authorizations.find(
-        (a) => a.id === input.authorizationId && a.decision === "AUTHORIZED",
-      );
-      if (!auth)
-        return res.status(409).json({
-          error: {
-            code: "AUTHORIZATION_REQUIRED",
-            message: "A current server authorization is required",
-          },
-        });
-    }
-    const command = {
-      id: randomUUID(),
-      missionId: req.params.id,
-      actorId: req.actor!.id,
-      ...input,
-      status: "ACCEPTED",
-      createdAt: new Date().toISOString(),
-    };
-    demoStore.commands.push(command);
-    appendEvent(String(req.params.id), "COMMAND_ACCEPTED", command, req.actor!.id);
-    res.status(202).json({ data: command });
-  },
-);
+    if (!auth)
+      return res.status(409).json({
+        error: {
+          code: "AUTHORIZATION_REQUIRED",
+          message: "A current server authorization is required",
+        },
+      });
+  }
+  const command = {
+    id: randomUUID(),
+    missionId: req.params.id,
+    actorId: req.actor!.id,
+    ...input,
+    status: "ACCEPTED",
+    createdAt: new Date().toISOString(),
+  };
+  demoStore.commands.push(command);
+  appendEvent(String(req.params.id), "COMMAND_ACCEPTED", command, req.actor!.id);
+  res.status(202).json({ data: command });
+});

@@ -4,7 +4,7 @@ export const selectCurrentWaypoint = (waypoints: readonly Waypoint[]) =>
   waypoints.find((waypoint) => waypoint.status === "CURRENT");
 
 export const selectActiveAlertCount = (alerts: readonly AlertItem[]) =>
-  alerts.filter((alert) => alert.status === "ACTIVE").length;
+  alerts.filter((alert) => !["RESOLVED", "CANCELLED"].includes(alert.status)).length;
 
 export const selectSelectedTarget = (detections: readonly Detection[], selectedTargetId: string) =>
   detections.find((detection) => detection.id === selectedTargetId);

@@ -64,6 +64,7 @@ export function RescueDetectionStudio() {
   const objectUrlRef = useRef<string | undefined>(undefined);
   const inferenceBusy = useRef(false);
   const frame = useRef(0);
+  const lastInferenceAt = useRef(0);
   const detectionsRef = useRef<RescueDetection[]>([]);
   const decisionsRef = useRef(new Map<string, VerificationStatus>());
   const sourceRef = useRef<RescueSource | undefined>(undefined);
@@ -75,6 +76,7 @@ export function RescueDetectionStudio() {
   const [capturedPosition, setCapturedPosition] = useState<CapturedPosition>();
   const [locating, setLocating] = useState(false);
   const [rawPredictions, setRawPredictions] = useState<RawModelDetection[]>([]);
+  const [metrics, setMetrics] = useState({ inferenceMs: 0, fps: 0 });
 
   const locationFor = useCallback(
     (trackId: string) =>
@@ -164,7 +166,10 @@ export function RescueDetectionStudio() {
         current.startsWith("Loading") ? current : "Loading YOLOv10n / analyzing frame...",
       );
       try {
+        const started = window.performance.now();
         const raw = await detectRelevantObjects(canvas);
+        const inferenceMs = window.performance.now() - started;
+        setMetrics({ inferenceMs, fps: inferenceMs > 0 ? 1000 / inferenceMs : 0 });
         setRawPredictions(raw);
         setModelState("ready");
         const next = trackerRef.current
@@ -178,7 +183,7 @@ export function RescueDetectionStudio() {
         setStatus(
           next.length
             ? `${next.length} relevant object(s) detected - awaiting operator verification.`
-            : "No relevant object detected.",
+            : "AI analysis completed: no supported object detected.",
         );
         for (const detection of next) {
           const location = locationFor(detection.trackId);
@@ -197,8 +202,10 @@ export function RescueDetectionStudio() {
         }
       } catch (cause) {
         setModelState("error");
-        setError(cause instanceof Error ? cause.message : "AI inference failed.");
-        setStatus("AI model unavailable. Check your internet connection and retry.");
+        setError(
+          `AI_INFERENCE_FAILED: ${cause instanceof Error ? cause.message : "Inference failed"}`,
+        );
+        setStatus("AI MODEL UNAVAILABLE — no detection conclusion was produced.");
       } finally {
         inferenceBusy.current = false;
       }
@@ -220,8 +227,15 @@ export function RescueDetectionStudio() {
       drawBoxes(ctx, detectionsRef.current);
     }
     frame.current += 1;
-    if (frame.current % rescueDetectionConfig.frameSkip === 0 && sourceRef.current)
+    const sampleInterval =
+      1000 /
+      (sourceRef.current === "video"
+        ? rescueDetectionConfig.videoSampleFps
+        : Math.max(1, 30 / rescueDetectionConfig.frameSkip));
+    if (window.performance.now() - lastInferenceAt.current >= sampleInterval && sourceRef.current) {
+      lastInferenceAt.current = window.performance.now();
       void analyzeCanvas(sourceRef.current);
+    }
     animationRef.current = requestAnimationFrame(renderLoop);
   }, [analyzeCanvas, drawBoxes]);
 
@@ -250,6 +264,10 @@ export function RescueDetectionStudio() {
 
   const startCamera = async () => {
     stop();
+    trackerRef.current.reset();
+    decisionsRef.current.clear();
+    detectionsRef.current = [];
+    setDetections([]);
     setError(undefined);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -278,12 +296,19 @@ export function RescueDetectionStudio() {
     if (!image && !video)
       return setError("Unsupported file. Use JPG, JPEG, PNG, MP4, WebM, OGG, or MOV.");
     stop();
+    trackerRef.current.reset();
+    decisionsRef.current.clear();
+    detectionsRef.current = [];
+    setDetections([]);
+    frame.current = 0;
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     objectUrlRef.current = URL.createObjectURL(file);
     if (image) {
       const element = imageRef.current!;
       element.src = objectUrlRef.current;
       await element.decode();
+      if (element.naturalWidth * element.naturalHeight > rescueDetectionConfig.maxImagePixels)
+        return setError("UNSUPPORTED_MEDIA: image dimensions exceed the safe limit.");
       const canvas = canvasRef.current!;
       canvas.width = element.naturalWidth;
       canvas.height = element.naturalHeight;
@@ -296,6 +321,15 @@ export function RescueDetectionStudio() {
     } else {
       const element = videoRef.current!;
       element.src = objectUrlRef.current;
+      await new Promise<void>((resolve, reject) => {
+        element.onloadedmetadata = () => resolve();
+        element.onerror = () => reject(new Error("VIDEO_PROCESSING_FAILED"));
+      });
+      if (
+        !Number.isFinite(element.duration) ||
+        element.duration > rescueDetectionConfig.maxVideoDurationSec
+      )
+        return setError("UNSUPPORTED_MEDIA: video duration exceeds 5 minutes.");
       await element.play();
       setSource("video");
       sourceRef.current = "video";
@@ -324,7 +358,16 @@ export function RescueDetectionStudio() {
       return;
     }
     try {
-      await rescueDetectionService.verify(detection.detectionId, decision, location);
+      await rescueDetectionService.verify(
+        detection.detectionId,
+        decision,
+        location,
+        decision === "confirmed_person"
+          ? "Operator confirmed a visible person from the current AI media evidence."
+          : decision === "needs_inspection"
+            ? "Operator requested additional inspection of the current AI media evidence."
+            : "Operator rejected the current AI media evidence as a false detection.",
+      );
     } catch {
       setError("Backend unavailable. Decision is shown locally but was not persisted.");
     }
@@ -335,7 +378,10 @@ export function RescueDetectionStudio() {
 
   const persons = detections.filter((item) => item.objectType === "person").length;
   const animals = detections.length - persons;
-  const highest = Math.max(0, ...detections.map((item) => item.confidence));
+  const highestPerson = Math.max(
+    0,
+    ...detections.filter((item) => item.objectType === "person").map((item) => item.confidence),
+  );
 
   return (
     <div className="space-y-3">
@@ -385,6 +431,11 @@ export function RescueDetectionStudio() {
             {modelState === "loading" && <Loader2 className="mr-1 inline size-3 animate-spin" />}
             {modelState === "idle" ? "MODEL NOT LOADED" : `MODEL ${modelState.toUpperCase()}`}
           </StatusBadge>
+          {modelState === "ready" && (
+            <span className="rounded border border-border px-2 py-1 text-xs">
+              AI FPS: {metrics.fps.toFixed(1)} · Inference: {metrics.inferenceMs.toFixed(0)} ms
+            </span>
+          )}
         </div>
         {error && (
           <div
@@ -484,11 +535,32 @@ export function RescueDetectionStudio() {
                 size="sm"
                 variant={capturedPosition.operatorConfirmed ? "outline" : "default"}
                 disabled={capturedPosition.operatorConfirmed}
-                onClick={() =>
-                  setCapturedPosition((current) =>
-                    current ? { ...current, operatorConfirmed: true } : current,
-                  )
-                }
+                onClick={() => {
+                  if (!capturedPosition) return;
+                  const confirmed = { ...capturedPosition, operatorConfirmed: true };
+                  setCapturedPosition(confirmed);
+                  const location: RescueLocation = {
+                    lat: confirmed.lat,
+                    lng: confirmed.lng,
+                    accuracyMeters: confirmed.source === "device_gps" ? confirmed.accuracy : null,
+                    timestamp: confirmed.capturedAt,
+                    source: confirmed.source,
+                    operatorConfirmed: true,
+                  };
+                  for (const detection of detectionsRef.current) {
+                    upsertRescueDetection(detection, location);
+                    if (detection.status === "awaiting_verification")
+                      void rescueDetectionService
+                        .ingest(mission.id, detection, location)
+                        .catch((cause) =>
+                          setError(
+                            cause instanceof Error
+                              ? cause.message
+                              : "Detection location could not be persisted.",
+                          ),
+                        );
+                  }
+                }}
               >
                 <MapPin className="size-3" />
                 {capturedPosition.operatorConfirmed
@@ -530,18 +602,22 @@ export function RescueDetectionStudio() {
             </div>
           </div>
           <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="grid grid-cols-2 gap-2 text-center xl:grid-cols-4">
               <div className="rounded border border-border p-2">
                 <div className="text-xl font-bold text-primary">{persons}</div>
-                <div className="text-[10px]">PERSONS</div>
+                <div className="text-[10px]">DETECTED PERSONS</div>
               </div>
               <div className="rounded border border-border p-2">
                 <div className="text-xl font-bold text-warning">{animals}</div>
-                <div className="text-[10px]">ANIMALS</div>
+                <div className="text-[10px]">DETECTED ANIMALS</div>
               </div>
               <div className="rounded border border-border p-2">
-                <div className="text-xl font-bold">{(highest * 100).toFixed(1)}%</div>
-                <div className="text-[10px]">HIGHEST</div>
+                <div className="text-xl font-bold">0</div>
+                <div className="text-[10px]">UNKNOWN</div>
+              </div>
+              <div className="rounded border border-border p-2">
+                <div className="text-xl font-bold">{(highestPerson * 100).toFixed(1)}%</div>
+                <div className="text-[10px]">TOP PERSON</div>
               </div>
             </div>
             {detections.length === 0 ? (
@@ -562,7 +638,7 @@ export function RescueDetectionStudio() {
                         tone={detection.status === "confirmed_person" ? "success" : "warning"}
                       >
                         {detection.needsReview
-                          ? "needs inspection"
+                          ? "low confidence"
                           : detection.status.replaceAll("_", " ")}
                       </StatusBadge>
                     </div>
@@ -579,6 +655,10 @@ export function RescueDetectionStudio() {
                     )}
                     <div className="text-xs text-muted-foreground">
                       {activityLabel[detection.activity]}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">
+                      {detection.modelName} · {detection.modelVersion} · {detection.frameCount}{" "}
+                      sampled frame{detection.frameCount === 1 ? "" : "s"}
                     </div>
                     <div className="rounded border border-warning/30 bg-warning/5 p-2 text-xs">
                       <strong>

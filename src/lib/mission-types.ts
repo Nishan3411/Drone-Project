@@ -4,6 +4,11 @@ export type TrackStatus = "TRACKING" | "MONITORING" | "LOST";
 export type ObjectClass = "Human" | "Animal" | "Vehicle" | "Fire" | "Unknown";
 
 export interface Telemetry {
+  deviceId?: string;
+  provider?: "demo" | "simulator" | "live";
+  flightState?: string;
+  gpsAccuracy?: number;
+  sequence?: number;
   battery: number;
   altitude: number;
   speed: number;
@@ -44,8 +49,34 @@ export interface AlertItem {
   category: "Detection" | "System" | "Payload" | "Navigation";
   mission: string;
   coords: string;
-  status: "ACTIVE" | "ACKNOWLEDGED" | "RESOLVED";
+  status:
+    | "CREATED"
+    | "ACKNOWLEDGED"
+    | "ASSIGNED"
+    | "IN_PROGRESS"
+    | "RESOLVED"
+    | "ESCALATED"
+    | "CANCELLED";
   rescueTargetId?: string;
+  detectionId?: string;
+  confidence?: number | null;
+  activity?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  acknowledgedAt?: string | null;
+  acknowledgedBy?: string | null;
+  assignedAt?: string | null;
+  assignedTo?: string | null;
+  assignedToName?: string | null;
+  startedAt?: string | null;
+  startedBy?: string | null;
+  resolvedAt?: string | null;
+  resolvedBy?: string | null;
+  resolutionNote?: string | null;
+  escalatedAt?: string | null;
+  escalationReason?: string | null;
+  cancelledAt?: string | null;
+  cancellationReason?: string | null;
 }
 
 export type RescuePayloadKind = "food" | "medicine" | "rescue_kit";

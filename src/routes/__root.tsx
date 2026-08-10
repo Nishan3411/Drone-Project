@@ -12,7 +12,6 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
-import { reportLovableError } from "../lib/lovable-error-reporting";
 import { MissionProvider } from "@/lib/mission-store";
 import { AppSidebar } from "@/components/aegis/app-sidebar";
 import { TopCommandBar } from "@/components/aegis/top-command-bar";
@@ -44,10 +43,6 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   console.error(error);
   const router = useRouter();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
-
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
@@ -101,7 +96,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;600&display=swap",
       },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
     ],
   }),
   shellComponent: RootShell,
@@ -136,11 +130,20 @@ function RootComponent() {
 }
 
 function AuthGate() {
-  const { authenticated } = useAuth();
+  const { authenticated, ready, user } = useAuth();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  if (!authenticated && pathname !== "/login") return <Navigate to="/login" />;
-  if (authenticated && pathname === "/login") return <Navigate to="/" />;
-  if (pathname === "/login") return <Outlet />;
+  if (!ready) return <div className="min-h-screen bg-background" aria-label="Loading session" />;
+  const publicRoute = pathname === "/login" || pathname === "/verify-email";
+  if (!authenticated && !publicRoute) return <Navigate to="/login" />;
+  if (authenticated && pathname === "/login")
+    return <Navigate to={user?.role === "admin" ? "/admin" : "/dashboard"} />;
+  if (publicRoute) return <Outlet />;
+  if (user?.mustChangePassword)
+    return pathname === "/change-password" ? <Outlet /> : <Navigate to="/change-password" />;
+  if (pathname === "/change-password")
+    return <Navigate to={user?.role === "admin" ? "/admin" : "/dashboard"} />;
+  if (user?.role === "admin") return pathname === "/admin" ? <Outlet /> : <Navigate to="/admin" />;
+  if (pathname === "/admin") return <Navigate to="/dashboard" />;
   return <AuthenticatedConsole />;
 }
 

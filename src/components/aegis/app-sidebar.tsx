@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-context";
 
 const NAV = [
-  { n: "01", to: "/", label: "Mission Dashboard", icon: LayoutDashboard },
+  { n: "01", to: "/dashboard", label: "Operations Dashboard", icon: LayoutDashboard },
   { n: "02", to: "/detection", label: "Rescue Detection", icon: Crosshair },
   { n: "03", to: "/navigation", label: "Map & Navigation", icon: Map },
   { n: "04", to: "/payload", label: "Payload Control", icon: Package },
@@ -55,8 +55,8 @@ export function AppSidebar({ collapsed, onToggle }: { collapsed: boolean; onTogg
       </div>
 
       <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
-        {NAV.filter((item) => item.to !== "/settings" || user?.role === "admin").map((item) => {
-          const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
+        {NAV.map((item) => {
+          const active = pathname.startsWith(item.to);
           return (
             <Link
               key={item.to}

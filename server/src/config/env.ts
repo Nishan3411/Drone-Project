@@ -20,12 +20,55 @@ const schema = z.object({
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().min(10).optional(),
   ),
+  RESEND_FROM_EMAIL: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z
+      .string()
+      .refine((value) => {
+        const address = value.match(/<([^>]+)>$/)?.[1] ?? value;
+        return z.string().email().safeParse(address.trim()).success;
+      }, "RESEND_FROM_EMAIL must contain a valid email address")
+      .optional(),
+  ),
   EMAIL_FROM: z.string().email().default("security@aegis.local"),
+  OTP_EXPIRY_SECONDS: z.coerce.number().int().min(60).max(1800).default(300),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+  OTP_RESEND_LIMIT: z.coerce.number().int().min(1).max(10).default(3),
+  OTP_RESEND_WINDOW_SECONDS: z.coerce.number().int().min(60).default(900),
   AUTH_CODE_TTL_SECONDS: z.coerce.number().int().min(300).max(1800).default(600),
-  DATA_MODE: z.enum(["demo", "live"]).default("demo"),
+  DATA_MODE: z.enum(["demo", "simulator", "live"]).default("demo"),
+  DRONE_PROVIDER: z.enum(["demo", "simulator", "live"]).optional(),
+  SIMULATOR_DEVICE_ID: z.string().min(3).default("SIM-DRONE-001"),
+  SIMULATOR_DEVICE_SECRET: z.string().min(24).default("development-simulator-secret-change-me"),
+  DRONE_HEARTBEAT_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(15),
+  DRONE_DISCONNECT_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(30),
+  DRONE_COMMAND_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(10),
   TELEMETRY_PERSIST_EVERY: z.coerce.number().int().positive().default(5),
   DRONE_PAYLOAD_CAPACITY_KG: z.coerce.number().positive().default(10),
   SUPPLY_AUTHORIZATION_TTL_SECONDS: z.coerce.number().int().positive().default(300),
 });
 
-export const env = schema.parse(process.env);
+const parsed = schema.parse(process.env);
+if (parsed.NODE_ENV === "production") {
+  if (parsed.JWT_SECRET === "development-only-secret-change-me-123456")
+    throw new Error("Invalid production configuration: JWT_SECRET must be explicitly configured");
+  if (parsed.SIMULATOR_DEVICE_SECRET === "development-simulator-secret-change-me")
+    throw new Error(
+      "Invalid production configuration: SIMULATOR_DEVICE_SECRET must be explicitly configured",
+    );
+  if (parsed.DATA_MODE !== "demo" && !parsed.DB_PASSWORD)
+    throw new Error("Invalid production configuration: DB_PASSWORD must be explicitly configured");
+}
+const provider = parsed.DRONE_PROVIDER ?? parsed.DATA_MODE;
+if (parsed.DATA_MODE === "live" && provider !== "live")
+  throw new Error("Invalid configuration: DATA_MODE=live requires DRONE_PROVIDER=live");
+if (parsed.DATA_MODE === "simulator" && provider !== "simulator")
+  throw new Error("Invalid configuration: DATA_MODE=simulator requires DRONE_PROVIDER=simulator");
+// Existing Phase 1-4 code uses DATA_MODE as its persistence switch. Simulator mode
+// deliberately uses the live/MySQL path while retaining its externally reported mode.
+export const env = {
+  ...parsed,
+  CONFIGURED_DATA_MODE: parsed.DATA_MODE,
+  DATA_MODE: parsed.DATA_MODE === "simulator" ? ("live" as const) : parsed.DATA_MODE,
+  DRONE_PROVIDER: provider,
+};

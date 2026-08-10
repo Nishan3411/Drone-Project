@@ -1,5 +1,9 @@
 import { rescueDetectionConfig } from "./config";
-import { RESCUE_OBJECT_CLASSES, resolveRescueClass } from "@/shared/rescue-classes";
+import {
+  COCO_RESCUE_CLASS_IDS,
+  RESCUE_OBJECT_CLASSES,
+  resolveRescueClass,
+} from "@/shared/rescue-classes";
 import type { RawModelDetection } from "./types";
 
 interface TensorLike {
@@ -22,14 +26,17 @@ type TransformersModule = {
   RawImage: { fromCanvas: (canvas: HTMLCanvasElement) => unknown };
 };
 
-const moduleUrl = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/+esm";
 export const detectorModelInfo = {
   architecture: "YOLOv10n",
   modelId: rescueDetectionConfig.modelId,
   format: "ONNX",
-  runtime: "Transformers.js 3.8.1 / ONNX Runtime Web",
+  runtime: "Locally bundled Transformers.js 3.8.1 / ONNX Runtime Web",
   dataset: "COCO (80 classes)",
   weightsSource: "Hugging Face onnx-community/yolov10n",
+  version: "onnx-community/yolov10n@main (q8)",
+  classCount: 80,
+  inputResolution: "processor-defined dynamic resize",
+  offline: false,
 } as const;
 let runtime: Promise<{
   model: YoloModel;
@@ -40,7 +47,8 @@ let runtime: Promise<{
 async function loadRuntime() {
   if (!runtime) {
     runtime = (async () => {
-      const transformers = (await import(/* @vite-ignore */ moduleUrl)) as TransformersModule;
+      const transformers =
+        (await import("@huggingface/transformers")) as unknown as TransformersModule;
       const [model, processor] = await Promise.all([
         transformers.AutoModel.from_pretrained(rescueDetectionConfig.modelId, { dtype: "q8" }),
         transformers.AutoProcessor.from_pretrained(rescueDetectionConfig.modelId),
@@ -53,6 +61,12 @@ async function loadRuntime() {
 }
 
 export function validateModelClassTable(labels: Record<string, string>) {
+  for (const [name, id] of Object.entries(COCO_RESCUE_CLASS_IDS)) {
+    if (labels[String(id)]?.trim().toLowerCase() !== name)
+      throw new Error(
+        `Configured model does not support required classes or has a model metadata mismatch: class ${id} must be ${name}, received ${labels[String(id)] ?? "missing"}`,
+      );
+  }
   const supported = new Set(Object.values(labels).map((label) => label.trim().toLowerCase()));
   const missing = RESCUE_OBJECT_CLASSES.filter((name) => !supported.has(name));
   if (missing.length) {
@@ -81,7 +95,7 @@ export function parseYoloPredictions(
   scaleX = 1,
   scaleY = 1,
 ): RawModelDetection[] {
-  const parsed = predictions
+  const candidates = predictions
     .map((prediction) => {
       const [xmin = 0, ymin = 0, xmax = 0, ymax = 0, score = 0, rawClassId = -1] = prediction;
       const classId = Math.trunc(rawClassId);
@@ -102,8 +116,11 @@ export function parseYoloPredictions(
       } satisfies RawModelDetection;
     })
     .filter((item): item is RawModelDetection => item !== null)
-    .sort((a, b) => b.confidence - a.confidence)
-    .slice(0, rescueDetectionConfig.maxDetections);
+    .sort((a, b) => b.confidence - a.confidence);
+  const parsed = nonMaximumSuppression(candidates, rescueDetectionConfig.nmsIouThreshold).slice(
+    0,
+    rescueDetectionConfig.maxDetections,
+  );
 
   if (rescueDetectionConfig.debug) {
     console.debug(
@@ -117,6 +134,30 @@ export function parseYoloPredictions(
     );
   }
   return parsed;
+}
+
+export function boxIou(a: RawModelDetection["bbox"], b: RawModelDetection["bbox"]) {
+  const left = Math.max(a.x, b.x),
+    top = Math.max(a.y, b.y),
+    right = Math.min(a.x + a.width, b.x + b.width),
+    bottom = Math.min(a.y + a.height, b.y + b.height);
+  const intersection = Math.max(0, right - left) * Math.max(0, bottom - top);
+  const union = a.width * a.height + b.width * b.height - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+export function nonMaximumSuppression(items: RawModelDetection[], threshold: number) {
+  const kept: RawModelDetection[] = [];
+  for (const item of [...items].sort((a, b) => b.confidence - a.confidence)) {
+    if (
+      kept.some(
+        (other) =>
+          other.objectType === item.objectType && boxIou(other.bbox, item.bbox) >= threshold,
+      )
+    )
+      continue;
+    kept.push(item);
+  }
+  return kept;
 }
 
 export function resetDetector() {

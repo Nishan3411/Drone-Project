@@ -13,10 +13,11 @@ export const rescueDetectionService = {
     detectionId: string,
     decision: Exclude<VerificationStatus, "awaiting_verification">,
     location?: RescueLocation,
+    reason?: string,
   ) {
     return apiRequest<{ data: { alert?: unknown; detection: unknown } }>(
       `/rescue-detections/${encodeURIComponent(detectionId)}/verify`,
-      { method: "POST", body: JSON.stringify({ decision, location }) },
+      { method: "POST", body: JSON.stringify({ decision, location, reason }) },
     );
   },
 };

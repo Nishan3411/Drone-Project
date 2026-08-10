@@ -26,7 +26,14 @@ export function createApp() {
     }),
   );
   app.use(express.json({ limit: "1mb" }));
-  app.use(pinoHttp());
+  app.use(
+    pinoHttp({
+      redact: {
+        paths: ["req.headers.authorization", "req.headers.cookie", "res.headers['set-cookie']"],
+        censor: "[REDACTED]",
+      },
+    }),
+  );
   app.use(
     "/api/auth/login",
     rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false }),
@@ -36,6 +43,7 @@ export function createApp() {
       "/api/auth/register",
       "/api/auth/register/resend",
       "/api/auth/register/verify",
+      "/api/auth/email/verify-link",
       "/api/auth/password/forgot",
       "/api/auth/password/reset",
       "/api/auth/email/request",
@@ -47,14 +55,22 @@ export function createApp() {
     rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: true, legacyHeaders: false }),
   );
   app.get("/health/live", (_req, res) =>
-    res.json({ status: "ok", mode: env.DATA_MODE, time: new Date().toISOString() }),
+    res.json({
+      status: "ok",
+      mode: env.CONFIGURED_DATA_MODE,
+      droneProvider: env.DRONE_PROVIDER,
+      time: new Date().toISOString(),
+    }),
   );
   app.get("/health/ready", async (_req, res) => {
     const database = await databaseHealth();
     const ready = env.DATA_MODE === "demo" || database.status === "connected";
-    res
-      .status(ready ? 200 : 503)
-      .json({ status: ready ? "ready" : "degraded", database, mode: env.DATA_MODE });
+    res.status(ready ? 200 : 503).json({
+      status: ready ? "ready" : "degraded",
+      database,
+      mode: env.CONFIGURED_DATA_MODE,
+      droneProvider: env.DRONE_PROVIDER,
+    });
   });
   app.use("/api", apiRouter);
   app.use(notFound);
