@@ -20,6 +20,7 @@ import { Route as HistoryRouteImport } from './routes/history'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NavigationRouteImport } from './routes/navigation'
 import { Route as PayloadRouteImport } from './routes/payload'
+import { Route as ResponderRouteImport } from './routes/responder'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 
@@ -78,6 +79,11 @@ const PayloadRoute = PayloadRouteImport.update({
   path: '/payload',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ResponderRoute = ResponderRouteImport.update({
+  id: '/responder',
+  path: '/responder',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -101,6 +107,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/navigation': typeof NavigationRoute
   '/payload': typeof PayloadRoute
+  '/responder': typeof ResponderRoute
   '/settings': typeof SettingsRoute
   '/verify-email': typeof VerifyEmailRoute
 }
@@ -116,6 +123,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/navigation': typeof NavigationRoute
   '/payload': typeof PayloadRoute
+  '/responder': typeof ResponderRoute
   '/settings': typeof SettingsRoute
   '/verify-email': typeof VerifyEmailRoute
 }
@@ -132,6 +140,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/navigation': typeof NavigationRoute
   '/payload': typeof PayloadRoute
+  '/responder': typeof ResponderRoute
   '/settings': typeof SettingsRoute
   '/verify-email': typeof VerifyEmailRoute
 }
@@ -149,6 +158,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/navigation'
     | '/payload'
+    | '/responder'
     | '/settings'
     | '/verify-email'
   fileRoutesByTo: FileRoutesByTo
@@ -164,6 +174,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/navigation'
     | '/payload'
+    | '/responder'
     | '/settings'
     | '/verify-email'
   id:
@@ -179,6 +190,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/navigation'
     | '/payload'
+    | '/responder'
     | '/settings'
     | '/verify-email'
   fileRoutesById: FileRoutesById
@@ -195,6 +207,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   NavigationRoute: typeof NavigationRoute
   PayloadRoute: typeof PayloadRoute
+  ResponderRoute: typeof ResponderRoute
   SettingsRoute: typeof SettingsRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
 }
@@ -278,6 +291,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PayloadRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/responder': {
+      id: '/responder'
+      path: '/responder'
+      fullPath: '/responder'
+      preLoaderRoute: typeof ResponderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -307,6 +327,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   NavigationRoute: NavigationRoute,
   PayloadRoute: PayloadRoute,
+  ResponderRoute: ResponderRoute,
   SettingsRoute: SettingsRoute,
   VerifyEmailRoute: VerifyEmailRoute,
 }

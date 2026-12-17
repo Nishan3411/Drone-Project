@@ -31,13 +31,19 @@ export class UserDeletionError extends Error {
 export class MySqlAuthRepository {
   constructor(private readonly pool: Pool) {}
 
+  private normalizeUser(row: UserRow | undefined): UserRow | null {
+    if (!row) return null;
+    row.mustChangePassword = Boolean(row.mustChangePassword);
+    return row;
+  }
+
   async findUserByEmail(email: string) {
     const [rows] = await this.pool.execute<UserRow[]>(
       `SELECT id,email,password_hash AS passwordHash,display_name AS displayName,role,status,email_verified_at AS emailVerifiedAt,must_change_password AS mustChangePassword
        FROM users WHERE email=? LIMIT 1`,
       [email],
     );
-    return rows[0] ?? null;
+    return this.normalizeUser(rows[0]);
   }
 
   async findUserById(id: string) {
@@ -46,7 +52,7 @@ export class MySqlAuthRepository {
        FROM users WHERE id=? LIMIT 1`,
       [id],
     );
-    return rows[0] ?? null;
+    return this.normalizeUser(rows[0]);
   }
 
   async createUser(record: {
@@ -61,7 +67,9 @@ export class MySqlAuthRepository {
        VALUES (?,?,?,?,'unassigned','PENDING_EMAIL_VERIFICATION',TRUE,?)`,
       [record.id, record.email, record.passwordHash, record.displayName, record.createdBy ?? null],
     );
-    return this.findUserById(record.id);
+    const user = await this.findUserById(record.id);
+    if (!user) throw new Error("USER_CREATE_FAILED");
+    return user;
   }
 
   async createChallenge(record: {
@@ -81,31 +89,47 @@ export class MySqlAuthRepository {
     );
   }
 
+  async deleteChallenge(id: string) {
+    await this.pool.execute("DELETE FROM auth_challenges WHERE id=? AND consumed_at IS NULL", [id]);
+  }
+
   async verifyChallenge(userId: string, purpose: string, secretHash: string, maxAttempts: number) {
-    const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT id,secret_hash AS secretHash,expires_at AS expiresAt,attempt_count AS attemptCount
-       FROM auth_challenges WHERE user_id=? AND purpose=? AND consumed_at IS NULL
-       ORDER BY created_at DESC LIMIT 1`,
-      [userId, purpose],
-    );
-    const challenge = rows[0];
-    if (!challenge) return "INVALID" as const;
-    if (new Date(challenge.expiresAt).getTime() <= Date.now()) return "EXPIRED" as const;
-    if (Number(challenge.attemptCount) >= maxAttempts) return "LOCKED" as const;
-    if (challenge.secretHash !== secretHash) {
-      await this.pool.execute(
-        "UPDATE auth_challenges SET attempt_count=attempt_count+1,last_attempt_at=NOW(3) WHERE id=?",
-        [challenge.id],
+    // Row lock serialises concurrent guesses so the attempt limit cannot be raced past.
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute<RowDataPacket[]>(
+        `SELECT id,secret_hash AS secretHash,expires_at AS expiresAt,attempt_count AS attemptCount
+         FROM auth_challenges WHERE user_id=? AND purpose=? AND consumed_at IS NULL
+         ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+        [userId, purpose],
       );
-      return Number(challenge.attemptCount) + 1 >= maxAttempts
-        ? ("LOCKED" as const)
-        : ("INVALID" as const);
+      const challenge = rows[0];
+      let result: "INVALID" | "EXPIRED" | "LOCKED" | "VERIFIED";
+      if (!challenge) result = "INVALID";
+      else if (new Date(challenge.expiresAt).getTime() <= Date.now()) result = "EXPIRED";
+      else if (Number(challenge.attemptCount) >= maxAttempts) result = "LOCKED";
+      else if (challenge.secretHash !== secretHash) {
+        await connection.execute(
+          "UPDATE auth_challenges SET attempt_count=attempt_count+1,last_attempt_at=NOW(3) WHERE id=?",
+          [challenge.id],
+        );
+        result = Number(challenge.attemptCount) + 1 >= maxAttempts ? "LOCKED" : "INVALID";
+      } else {
+        await connection.execute(
+          "UPDATE auth_challenges SET consumed_at=NOW(3) WHERE id=? AND consumed_at IS NULL",
+          [challenge.id],
+        );
+        result = "VERIFIED";
+      }
+      await connection.commit();
+      return result;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
-    await this.pool.execute(
-      "UPDATE auth_challenges SET consumed_at=NOW(3) WHERE id=? AND consumed_at IS NULL",
-      [challenge.id],
-    );
-    return "VERIFIED" as const;
   }
 
   async verifyEmailChallenge(userId: string, secretHash: string, maxAttempts: number) {

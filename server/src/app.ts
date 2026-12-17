@@ -12,6 +12,7 @@ export function createApp() {
   const app = express();
   const allowedOrigins = new Set([
     env.CLIENT_URL,
+    ...(process.env["VERCEL_URL"] ? [`https://${process.env["VERCEL_URL"]}`] : []),
     ...(env.NODE_ENV === "development" ? ["http://localhost:8080", "http://127.0.0.1:8080"] : []),
   ]);
   app.disable("x-powered-by");

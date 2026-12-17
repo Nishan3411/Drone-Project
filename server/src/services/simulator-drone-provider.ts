@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import type {
+  DroneCommandName,
   DroneDevice,
   DroneProvider,
   DroneTelemetry,
@@ -16,6 +17,8 @@ export class SimulatorDroneProvider extends EventEmitter implements DroneProvide
   private mission: ProviderMission | null = null;
   private timer: NodeJS.Timeout | null = null;
   private index = 0;
+  private legProgress = 0;
+  private paused = false;
   constructor(private readonly tickMs = 500) {
     super();
   }
@@ -29,8 +32,9 @@ export class SimulatorDroneProvider extends EventEmitter implements DroneProvide
   }
   async disconnect(device: DroneDevice) {
     this.connected = false;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.stopTimer();
+    // Keep the loaded mission so it can be explicitly resumed after reconnect.
+    if (this.mission) this.paused = true;
     this.emit("disconnected", device);
   }
   async getStatus() {
@@ -47,8 +51,49 @@ export class SimulatorDroneProvider extends EventEmitter implements DroneProvide
       });
     return { acknowledged: true, commandId, timestamp: new Date().toISOString() };
   }
-  async sendCommand(_d: DroneDevice, c: { commandId: string }) {
-    return this.ack(c.commandId);
+  /** Mission currently loaded on the simulated drone (flying or paused), if any. */
+  get activeMissionId() {
+    return this.mission?.id ?? null;
+  }
+  isBusy() {
+    return this.mission !== null;
+  }
+  async sendCommand(
+    d: DroneDevice,
+    c: { commandId: string; name: DroneCommandName; missionId?: string },
+  ): Promise<ProviderAck> {
+    const reject = (error: string): ProviderAck => ({
+      acknowledged: false,
+      commandId: c.commandId,
+      timestamp: new Date().toISOString(),
+      error,
+    });
+    if (!this.mission) return reject("No mission is loaded on the simulator");
+    if (c.missionId && c.missionId !== this.mission.id)
+      return reject("Command mission does not match the mission on the drone");
+    switch (c.name) {
+      case "PAUSE_MISSION":
+      case "HOVER":
+        this.stopTimer();
+        this.paused = true;
+        return this.ack(c.commandId);
+      case "RESUME_MISSION": {
+        if (!this.paused) return reject("Mission is not paused");
+        const ack = this.ack(c.commandId);
+        this.paused = false;
+        this.begin(d, { resume: true });
+        return ack;
+      }
+      case "LAND":
+      case "RETURN_HOME":
+      case "CANCEL_MISSION": {
+        const ack = this.ack(c.commandId);
+        this.abort(c.name);
+        return ack;
+      }
+      default:
+        return reject(`${c.name} is not supported by the simulator; use mission dispatch`);
+    }
   }
   async uploadMission(_d: DroneDevice, m: ProviderMission) {
     if (!m.waypoints.length)
@@ -56,50 +101,90 @@ export class SimulatorDroneProvider extends EventEmitter implements DroneProvide
         code: "MISSION_ROUTE_EMPTY",
         status: 409,
       });
+    if (this.mission && this.mission.id !== m.id)
+      throw Object.assign(new Error("Drone is already flying another mission"), {
+        code: "DRONE_BUSY",
+        status: 409,
+      });
+    if (this.timer)
+      throw Object.assign(new Error("Mission is already running on the drone"), {
+        code: "DRONE_BUSY",
+        status: 409,
+      });
     this.mission = m;
     this.index = 0;
+    this.legProgress = 0;
+    this.paused = false;
     return this.ack(`upload-${m.id}`);
   }
-  async startMission(device: DroneDevice, m: ProviderMission) {
-    this.mission = m;
+  async startMission(_device: DroneDevice, m: ProviderMission) {
+    if (this.mission?.id !== m.id)
+      throw Object.assign(new Error("Mission was not uploaded to the drone"), {
+        code: "MISSION_NOT_UPLOADED",
+        status: 409,
+      });
     return this.ack(`start-${m.id}`);
+  }
+  /** Releases an uploaded mission that never started (e.g. dispatch failed). */
+  releaseMission(missionId: string) {
+    if (this.mission?.id === missionId && !this.timer) {
+      this.mission = null;
+      this.paused = false;
+    }
   }
   executeUploadedMission(device: DroneDevice) {
     this.begin(device);
   }
   async pauseMission(_d: DroneDevice, m: ProviderMission) {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    return this.ack(`pause-${m.id}`);
+    const ack = this.ack(`pause-${m.id}`);
+    this.stopTimer();
+    this.paused = true;
+    return ack;
   }
   async resumeMission(d: DroneDevice, m: ProviderMission) {
     const ack = this.ack(`resume-${m.id}`);
-    this.begin(d);
+    this.paused = false;
+    this.begin(d, { resume: true });
     return ack;
   }
   async returnToHome(d: DroneDevice) {
-    return this.ack(`rth-${d.deviceId}`);
+    const ack = this.ack(`rth-${d.deviceId}`);
+    this.abort("RETURN_HOME");
+    return ack;
   }
   async cancelMission(_d: DroneDevice, m: ProviderMission) {
+    const ack = this.ack(`cancel-${m.id}`);
+    this.abort("CANCEL_MISSION");
+    return ack;
+  }
+  private stopTimer() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    return this.ack(`cancel-${m.id}`);
   }
-  private begin(device: DroneDevice) {
+  private abort(command: DroneCommandName) {
+    const missionId = this.mission?.id;
+    this.stopTimer();
+    this.mission = null;
+    this.paused = false;
+    if (missionId)
+      this.emit("missionAborted", { missionId, command, timestamp: new Date().toISOString() });
+  }
+  private begin(device: DroneDevice, options: { resume?: boolean } = {}) {
     if (this.timer || !this.mission) return;
     const points = this.mission.waypoints;
-    let legProgress = 0;
     const start = { lat: points[0]!.lat - 0.0002, lng: points[0]!.lng - 0.0002, altitude: 0 };
-    this.emit("missionStarted", {
-      missionId: this.mission.id,
-      timestamp: new Date().toISOString(),
-    });
+    if (!options.resume)
+      this.emit("missionStarted", {
+        missionId: this.mission.id,
+        timestamp: new Date().toISOString(),
+      });
     this.timer = setInterval(() => {
       if (!this.connected || !this.mission) return;
       const target = points[this.index];
       if (!target) return;
       const previous = this.index === 0 ? start : points[this.index - 1]!;
-      legProgress = Math.min(1, legProgress + 0.2);
+      this.legProgress = Math.min(1, this.legProgress + 0.2);
+      const legProgress = this.legProgress;
       const latitude = previous.lat + (target.lat - previous.lat) * legProgress,
         longitude = previous.lng + (target.lng - previous.lng) * legProgress;
       this.sequence++;
@@ -139,12 +224,13 @@ export class SimulatorDroneProvider extends EventEmitter implements DroneProvide
             timestamp: this.telemetry.timestamp,
           });
         this.index++;
-        legProgress = 0;
+        this.legProgress = 0;
         if (this.index >= points.length) {
-          clearInterval(this.timer!);
-          this.timer = null;
+          const missionId = this.mission.id;
+          this.stopTimer();
+          this.mission = null;
           this.emit("missionCompleted", {
-            missionId: this.mission.id,
+            missionId,
             timestamp: new Date().toISOString(),
           });
         }

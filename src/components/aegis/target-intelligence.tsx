@@ -1,4 +1,5 @@
 import { useMission } from "@/lib/mission-store";
+import { Link } from "@tanstack/react-router";
 import { DataRow, Panel, StatusBadge } from "./primitives";
 import { Brain, CheckCircle2, ShieldAlert, Target } from "lucide-react";
 import { PayloadAuthorizationDialog } from "./payload-authorization";
@@ -41,9 +42,17 @@ export function TargetIntelligence({ className }: { className?: string }) {
       eyebrow="AI Analysis"
       className={className}
       action={
-        <StatusBadge tone={selectedTarget.status === "TRACKING" ? "primary" : "warning"} pulse>
-          {selectedTarget.status === "TRACKING" ? "Locked" : selectedTarget.status}
-        </StatusBadge>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/detection"
+            className="rounded-sm border border-primary/40 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-primary hover:bg-primary/10"
+          >
+            Verify →
+          </Link>
+          <StatusBadge tone={selectedTarget.status === "TRACKING" ? "primary" : "warning"} pulse>
+            {selectedTarget.status === "TRACKING" ? "Locked" : selectedTarget.status}
+          </StatusBadge>
+        </div>
       }
       bodyClassName="flex flex-col gap-3 overflow-y-auto p-4"
     >

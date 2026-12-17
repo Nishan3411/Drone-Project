@@ -11,9 +11,19 @@ export function registerMissionSocket(io: Server) {
     socket.emit("connection:status", { status: "CONNECTED", serverTime: new Date().toISOString() });
     const connectedActor = socket.data.actor as { id: string; role: string } | undefined;
     if (connectedActor?.role === "admin") void socket.join("admin");
-    socket.on("mission:join", async (missionId: string) => {
+    socket.on("mission:join", async (missionId: unknown) => {
+      try {
+        await joinMission(missionId);
+      } catch (error) {
+        console.error("mission:join failed", error);
+        socket.emit("mission:denied", { code: "MISSION_JOIN_FAILED" });
+      }
+    });
+    async function joinMission(missionId: unknown) {
       const actor = socket.data.actor as { id: string; role: string } | undefined;
       if (!actor) return socket.emit("mission:denied", { code: "AUTHENTICATION_REQUIRED" });
+      if (typeof missionId !== "string" || !missionId || missionId.length > 64)
+        return socket.emit("mission:denied", { code: "INVALID_MISSION_ID" });
       const mission =
         env.DATA_MODE === "demo"
           ? demoStore.missions.find((item) => item.id === missionId)
@@ -34,7 +44,7 @@ export function registerMissionSocket(io: Server) {
         sequence,
         mission,
       });
-    });
+    }
   });
 
   if (env.DATA_MODE !== "demo") return;

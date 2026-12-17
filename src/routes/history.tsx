@@ -1,24 +1,26 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { MissionRecord } from "@/lib/mission-types";
 import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
 import { useMission } from "@/lib/mission-store";
 import { selectMissionRecord } from "@/domain/mission/selectors";
-import { project } from "@/lib/geo";
+import { FlightReplay } from "@/components/aegis/flight-replay";
 import { cn } from "@/lib/utils";
 import { Clock, Download, Route as RouteIcon } from "lucide-react";
 import { runtimeConfig } from "@/config/runtime";
 import { missionService, type ApiMission } from "@/services/api/mission-service";
+import { apiDownload } from "@/services/api/api-client";
 
 export const Route = createFileRoute("/history")({
   head: () => ({
     meta: [
-      { title: "Mission History — AegisDrone AI" },
+      { title: "Mission History — AeroGuard" },
       {
         name: "description",
         content:
           "Archive of completed drone sorties with flight-path replay, event timelines and exportable mission reports.",
       },
-      { property: "og:title", content: "Mission History — AegisDrone AI" },
+      { property: "og:title", content: "Mission History — AeroGuard" },
       {
         property: "og:description",
         content: "Replay past autonomous drone missions with full event timelines.",
@@ -29,17 +31,42 @@ export const Route = createFileRoute("/history")({
 });
 
 function HistoryPage() {
-  const { missionHistory, rescueTimeline } = useMission();
+  const {
+    missionHistory: archive,
+    rescueTimeline,
+    mission,
+    telemetry,
+    alerts,
+    verifiedRescueTargets,
+    waypoints,
+  } = useMission();
+  // The mission flying now is listed first, built from live state, so its report is exportable.
+  const missionHistory = useMemo<MissionRecord[]>(
+    () => [
+      {
+        id: mission.id,
+        date: `${new Date().toISOString().slice(0, 10)} · now`,
+        type: mission.type,
+        duration: `${Math.round(telemetry.flightTimeSec / 60)} min`,
+        distanceKm: Number((telemetry.distanceHome * 2).toFixed(1)),
+        detections: verifiedRescueTargets.length,
+        alerts: alerts.length,
+        payloads: verifiedRescueTargets.filter((t) => t.status === "DELIVERED").length,
+        status: "In Progress",
+        timeline: rescueTimeline,
+        path: waypoints.map((w) => [w.lat, w.lng] as [number, number]),
+      },
+      ...archive.filter((record) => record.id !== mission.id),
+    ],
+    [alerts.length, archive, mission, rescueTimeline, telemetry, verifiedRescueTargets, waypoints],
+  );
   const [liveMissions, setLiveMissions] = useState<ApiMission[]>([]);
   useEffect(() => {
     if (runtimeConfig.defaultDataMode === "live") void missionService.list().then(setLiveMissions);
   }, []);
   const [activeId, setActiveId] = useState(missionHistory[0]!.id);
+  const [exportError, setExportError] = useState<string>();
   const active = selectMissionRecord(missionHistory, activeId) ?? missionHistory[0]!;
-  const pts = active.path.map(([lat, lng]) => project(lat, lng));
-  const d = pts
-    .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(" ");
 
   if (runtimeConfig.defaultDataMode === "live")
     return (
@@ -134,6 +161,14 @@ function HistoryPage() {
               <tr
                 key={m.id}
                 onClick={() => setActiveId(m.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setActiveId(m.id);
+                  }
+                }}
+                tabIndex={0}
+                aria-selected={m.id === activeId}
                 className={cn(
                   "cursor-pointer border-b border-border/60 transition-colors hover:bg-elevated/50",
                   m.id === activeId && "bg-primary/8",
@@ -148,7 +183,15 @@ function HistoryPage() {
                 <td className="num px-4 py-2">{m.alerts}</td>
                 <td className="num px-4 py-2">{m.payloads}</td>
                 <td className="px-4 py-2">
-                  <StatusBadge tone={m.status === "Completed" ? "success" : "warning"}>
+                  <StatusBadge
+                    tone={
+                      m.status === "Completed"
+                        ? "success"
+                        : m.status === "In Progress"
+                          ? "primary"
+                          : "warning"
+                    }
+                  >
                     {m.status}
                   </StatusBadge>
                 </td>
@@ -185,43 +228,7 @@ function HistoryPage() {
           bodyClassName="p-0"
         >
           <div className="relative h-[380px] w-full overflow-hidden">
-            <svg viewBox="0 0 1000 700" className="size-full">
-              <defs>
-                <pattern id="hgrid" width="50" height="50" patternUnits="userSpaceOnUse">
-                  <path
-                    d="M50 0H0V50"
-                    fill="none"
-                    stroke="var(--border)"
-                    strokeWidth="1"
-                    opacity="0.5"
-                  />
-                </pattern>
-              </defs>
-              <rect width="1000" height="700" fill="var(--surface-sunken)" />
-              <rect width="1000" height="700" fill="url(#hgrid)" />
-              <path d={d} fill="none" stroke="var(--primary)" strokeWidth="3" opacity="0.85" />
-              {pts.map((p, i) => (
-                <g key={i}>
-                  <circle
-                    cx={p.x}
-                    cy={p.y}
-                    r="7"
-                    fill="var(--surface-sunken)"
-                    stroke="var(--primary)"
-                    strokeWidth="2"
-                  />
-                  <text
-                    x={p.x + 12}
-                    y={p.y + 4}
-                    fill="var(--muted-foreground)"
-                    fontSize="12"
-                    fontFamily="var(--font-mono)"
-                  >
-                    P{i + 1}
-                  </text>
-                </g>
-              ))}
-            </svg>
+            <FlightReplay path={active.path} events={active.timeline} recordId={active.id} />
           </div>
         </Panel>
 
@@ -232,11 +239,10 @@ function HistoryPage() {
             action={
               <button
                 onClick={() =>
-                  window.open(
-                    `${runtimeConfig.apiBaseUrl}/missions/${active.id}/report.csv`,
-                    "_blank",
-                    "noopener,noreferrer",
-                  )
+                  void apiDownload(
+                    `/missions/${encodeURIComponent(active.id)}/report.csv`,
+                    `${active.id}-report.csv`,
+                  ).catch(() => setExportError("Report export failed. Please try again."))
                 }
                 className="inline-flex items-center gap-1.5 rounded-sm border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground hover:border-primary/40 hover:text-primary"
               >
@@ -245,6 +251,11 @@ function HistoryPage() {
             }
             bodyClassName="p-4"
           >
+            {exportError && (
+              <p role="alert" className="mb-2 text-[11px] text-destructive">
+                {exportError}
+              </p>
+            )}
             <DataRow label="Mission ID" value={active.id} tone="primary" />
             <DataRow label="Type" value={active.type} />
             <DataRow label="Duration" value={active.duration} />
@@ -252,7 +263,17 @@ function HistoryPage() {
             <DataRow label="AI detections" value={String(active.detections)} />
             <DataRow label="Alerts raised" value={String(active.alerts)} tone="warning" />
             <DataRow label="Payloads delivered" value={String(active.payloads)} tone="success" />
-            <DataRow label="Outcome" value={active.status} tone="success" />
+            <DataRow
+              label="Outcome"
+              value={active.status}
+              tone={
+                active.status === "Completed"
+                  ? "success"
+                  : active.status === "In Progress"
+                    ? "primary"
+                    : "warning"
+              }
+            />
           </Panel>
 
           <Panel

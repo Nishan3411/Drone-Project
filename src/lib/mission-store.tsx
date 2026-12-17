@@ -1,3 +1,4 @@
+import type { NeedsAssessment } from "@/features/rescue-detection/needs-assessment";
 import {
   createContext,
   useCallback,
@@ -108,13 +109,18 @@ interface MissionContextValue {
   acknowledgeAlert: (id: string) => Promise<void>;
   upsertRescueDetection: (detection: RescueDetection, location: RescueLocation) => void;
   recordRescueDecision: (detection: RescueDetection, decision: string) => void;
-  confirmRescueTarget: (detection: RescueDetection, location: RescueLocation) => void;
+  /** Records an operator-confirmed person and returns the rescue target id (e.g. RESCUE-01). */
+  confirmRescueTarget: (
+    detection: RescueDetection,
+    location: RescueLocation,
+    assessment?: NeedsAssessment,
+  ) => string;
   createRescueSupplyMission: (
     targetId: string,
     payloadKind: RescuePayloadKind,
     quantity: number,
   ) => Promise<void>;
-  authorizeRescueDelivery: (targetId: string) => Promise<void>;
+  authorizeRescueDelivery: (targetId: string, justification?: string) => Promise<void>;
   dispatchRescueDelivery: (targetId: string) => Promise<void>;
   completeRescueDelivery: (targetId: string) => Promise<void>;
   hydrateRescueWorkflow: () => Promise<void>;
@@ -178,6 +184,25 @@ const MissionContext = createContext<MissionContextValue | null>(null);
 
 function fmtClock(d: Date) {
   return d.toISOString().slice(11, 19);
+}
+
+/**
+ * Applies a supply-mission response to a rescue target. The response's own `id` is the supply
+ * mission's id, so it must never replace the target's id (that broke the demo flow after authorize).
+ */
+function mergeSupplyUpdate(
+  target: VerifiedRescueTarget,
+  update: object,
+  status: VerifiedRescueTarget["status"],
+): VerifiedRescueTarget {
+  const { id: supplyMissionId, ...fields } = update as Record<string, unknown>;
+  return {
+    ...target,
+    ...(fields as Partial<VerifiedRescueTarget>),
+    id: target.id,
+    supplyMissionId: target.supplyMissionId ?? String(supplyMissionId),
+    status,
+  };
 }
 
 export function MissionProvider({ children }: { children: ReactNode }) {
@@ -376,7 +401,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const confirmRescueTarget = useCallback(
-    (detection: RescueDetection, location: RescueLocation) => {
+    (detection: RescueDetection, location: RescueLocation, assessment?: NeedsAssessment) => {
       const targetId = `RESCUE-${detection.trackId.replace(/\D/g, "") || "01"}`;
       const target: VerifiedRescueTarget = {
         id: targetId,
@@ -392,6 +417,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
         operatorConfirmed: location.operatorConfirmed,
         simulatedLocation: location.source === "simulated",
         status: "VERIFIED",
+        ...(assessment ? { assessment } : {}),
       };
       setVerifiedRescueTargets((current) => {
         const existing = current.some((item) => item.id === target.id);
@@ -408,6 +434,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
         status: "CREATED",
         rescueTargetId: target.id,
       });
+      return target.id;
     },
     [pushAlert],
   );
@@ -466,14 +493,17 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   );
 
   const authorizeRescueDelivery = useCallback(
-    async (targetId: string) => {
+    async (targetId: string, justification?: string) => {
       const target = verifiedRescueTargets.find((item) => item.id === targetId);
       if (!target?.payloadId || !target.supplyMissionId)
         throw new Error("Create the supply mission before authorization");
-      const authorization = await rescueSupplyService.authorize(target.supplyMissionId);
+      const authorization = await rescueSupplyService.authorize(
+        target.supplyMissionId,
+        justification,
+      );
       setVerifiedRescueTargets((current) =>
         current.map((item) =>
-          item.id === targetId ? { ...item, ...authorization, status: "AUTHORIZED" } : item,
+          item.id === targetId ? mergeSupplyUpdate(item, authorization, "AUTHORIZED") : item,
         ),
       );
       setRescueTimeline((events) => [
@@ -495,7 +525,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
       const dispatched = await rescueSupplyService.dispatch(target.supplyMissionId);
       setVerifiedRescueTargets((current) =>
         current.map((item) =>
-          item.id === targetId ? { ...item, ...dispatched, status: "DISPATCHED" } : item,
+          item.id === targetId ? mergeSupplyUpdate(item, dispatched, "DISPATCHED") : item,
         ),
       );
       setRescueTimeline((events) => [
@@ -520,7 +550,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
       );
       setVerifiedRescueTargets((current) =>
         current.map((item) =>
-          item.id === targetId ? { ...item, ...delivered, status: "DELIVERED" } : item,
+          item.id === targetId ? mergeSupplyUpdate(item, delivered, "DELIVERED") : item,
         ),
       );
       setRescueTimeline((events) => [
@@ -553,9 +583,13 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     setVerifiedRescueTargets((current) =>
       targets.map((remote) => {
         const local = current.find((item) => item.id === remote.id);
-        if (!local || !remote.simulatedLocation || local.simulatedLocation) return remote;
+        // The needs assessment is worked out in this browser; keep it across server refreshes.
+        const withAssessment = local?.assessment
+          ? { ...remote, assessment: local.assessment }
+          : remote;
+        if (!local || !remote.simulatedLocation || local.simulatedLocation) return withAssessment;
         return {
-          ...remote,
+          ...withAssessment,
           lat: local.lat,
           lng: local.lng,
           accuracyMeters: local.accuracyMeters,

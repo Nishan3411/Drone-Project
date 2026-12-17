@@ -39,7 +39,10 @@ test("model unavailability is not reported as no detection", async ({ page, requ
     sessionStorage.setItem("aegis.auth.token", auth.token);
     sessionStorage.setItem("aegis.auth.user", JSON.stringify(auth.user));
   }, session.data);
-  await page.route(/(huggingface\.co|hf\.co)/, (route) => route.abort("internetdisconnected"));
+  // Simulate the model being unavailable from both the bundled copy and the remote hub.
+  await page.route(/(huggingface\.co|hf\.co|\/models\/)/, (route) =>
+    route.abort("internetdisconnected"),
+  );
 
   await page.goto("/detection");
   await page
@@ -52,4 +55,55 @@ test("model unavailability is not reported as no detection", async ({ page, requ
   await expect(page.getByText("AI analysis completed: no supported object detected.")).toHaveCount(
     0,
   );
+});
+
+test("detects a person with no internet access (model, runtime and fonts are bundled)", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const login = await request.post("http://127.0.0.1:4100/api/auth/login", {
+    data: { email: "operator@aegis.local", password: "AegisDemo!2026" },
+  });
+  expect(login.ok()).toBeTruthy();
+  const session = (await login.json()) as {
+    data: { token: string; user: Record<string, unknown> };
+  };
+  await page.addInitScript((auth) => {
+    sessionStorage.setItem("aegis.auth.token", auth.token);
+    sessionStorage.setItem("aegis.auth.user", JSON.stringify(auth.user));
+  }, session.data);
+  const external: string[] = [];
+  await page.route(
+    (url) => !["127.0.0.1", "localhost"].includes(url.hostname),
+    (route) => {
+      external.push(route.request().url());
+      return route.abort("internetdisconnected");
+    },
+  );
+
+  await page.goto("/detection");
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles(path.resolve("tests/fixtures/person-rescue.png"));
+
+  await expect(page.getByText(/PERSON - \d+(\.\d+)?%/)).toBeVisible({ timeout: 90_000 });
+  expect(external).toEqual([]);
+});
+
+test("one-click flood video runs real person detection", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const login = await request.post("http://127.0.0.1:4100/api/auth/login", {
+    data: { email: "operator@aegis.local", password: "AegisDemo!2026" },
+  });
+  const session = (await login.json()) as {
+    data: { token: string; user: Record<string, unknown> };
+  };
+  await page.addInitScript((auth) => {
+    sessionStorage.setItem("aegis.auth.token", auth.token);
+    sessionStorage.setItem("aegis.auth.user", JSON.stringify(auth.user));
+  }, session.data);
+  await page.goto("/detection");
+  await page.getByRole("button", { name: "Try flood video" }).click();
+  await expect(page.getByText(/PERSON - \d+(\.\d+)?%/)).toBeVisible({ timeout: 90_000 });
 });

@@ -2,19 +2,54 @@
 
 Public registration is disabled. The initial seeded administrator creates operational users from `/admin`. New accounts begin as `unassigned` and `PENDING_EMAIL_VERIFICATION`; a role cannot be assigned until the user opens the single-use email verification link. After verification, the administrator assigns Observer, Operator, or Commander and activates the account. The initial password must be changed at first login.
 
-## Required live email configuration
+## Email Delivery Configuration
+
+Verification tokens are never returned through live APIs, displayed by the application, sent over Socket.IO, or logged. Only an HMAC representation is stored in MySQL. Select a production provider with `EMAIL_PROVIDER=gmail` or `EMAIL_PROVIDER=resend`. `EMAIL_PROVIDER=auto` chooses a completely configured Gmail provider first, then Resend. An explicitly selected but incomplete provider stops server startup with a safe configuration error. `EMAIL_PROVIDER=test` is restricted to tests and demo mode.
+
+### Gmail SMTP
 
 ```env
-DATA_MODE=live
-RESEND_API_KEY=re_...
-RESEND_FROM_EMAIL=AI Rescue Command <accounts@your-verified-domain.example>
-OTP_EXPIRY_SECONDS=300
-OTP_MAX_ATTEMPTS=5
-OTP_RESEND_LIMIT=3
-OTP_RESEND_WINDOW_SECONDS=900
+EMAIL_PROVIDER=gmail
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_USER=<sender Gmail address>
+SMTP_PASS=<Gmail App Password>
+SMTP_FROM=AI Rescue Command <sender Gmail address>
 ```
 
-The sender address/domain must be verified in Resend. In live mode verification tokens are never returned through APIs, displayed by the application, sent over Socket.IO, or logged. Only an HMAC representation is stored in MySQL. If Resend is not configured, admin user creation fails before a user record is created.
+Gmail requires an App Password where required by the Google account configuration. The normal Gmail account password must not be used. Store the App Password only in the untracked local `.env`. The SMTP transport is reused and verified once rather than reconnecting for every message.
+
+### Resend
+
+```env
+EMAIL_PROVIDER=resend
+RESEND_API_KEY=<provider API key>
+RESEND_FROM_EMAIL=AI Rescue Command <accounts@your-verified-domain.example>
+```
+
+The sender domain must be verified in Resend for arbitrary recipients. The Resend onboarding domain can send only to the email associated with the Resend account.
+
+### Automated tests
+
+```env
+EMAIL_PROVIDER=test
+```
+
+The test provider makes no network request and captures messages only in process memory.
+
+### Manual Gmail delivery test
+
+1. Configure Gmail SMTP with a dedicated App Password in `.env`.
+2. Start the backend and sign in as Administrator.
+3. Create a test user with an email address you control.
+4. Confirm the email arrives, including Spam and Promotions folders.
+5. Open the single-use verification link.
+6. Confirm the administrator dashboard updates to `EMAIL_VERIFIED` without a refresh.
+7. Assign Observer, Operator, or Commander.
+8. Sign in as the user and complete the required password change.
+
+Provider acceptance is recorded as `VERIFICATION_EMAIL_SENT`; it does not by itself prove inbox placement. A delivery failure retains the pending account, removes the unusable challenge, records `VERIFICATION_EMAIL_SEND_FAILED`, and permits a rate-limited retry.
 
 ## Routes
 

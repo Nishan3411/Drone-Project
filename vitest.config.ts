@@ -12,6 +12,11 @@ process.env.JWT_SECRET = "unit-test-only-secret-not-for-production-123456";
 process.env.RESEND_API_KEY = "";
 process.env.RESEND_FROM_EMAIL = "";
 process.env.EMAIL_WEBHOOK_URL = "";
+process.env.EMAIL_PROVIDER = "test";
+process.env.SMTP_HOST = "";
+process.env.SMTP_USER = "";
+process.env.SMTP_PASS = "";
+process.env.SMTP_FROM = "";
 
 export default defineConfig({
   resolve: {

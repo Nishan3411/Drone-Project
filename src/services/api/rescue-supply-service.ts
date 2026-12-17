@@ -30,10 +30,11 @@ export const rescueSupplyService = {
       { method: "POST", body: JSON.stringify({ commandId }) },
     ).then((response) => response.data);
   },
-  authorize(id: string) {
+  /** `justification` is required by the server when AI confidence is below 90%. */
+  authorize(id: string, justification?: string) {
     return apiRequest<{ data: VerifiedRescueTarget }>(
       `/rescue-supply-missions/${encodeURIComponent(id)}/authorize`,
-      { method: "POST", body: "{}" },
+      { method: "POST", body: JSON.stringify(justification ? { justification } : {}) },
     ).then((response) => response.data);
   },
   dispatch(id: string) {

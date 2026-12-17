@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMission } from "@/lib/mission-store";
-import { MAP_BOUNDS, pathFrom, polygonFrom, project } from "@/lib/geo";
+import { MAP_BOUNDS, pathFrom, polygonFrom, project, zoomBounds } from "@/lib/geo";
+import { Basemap } from "./basemap";
 import { cn } from "@/lib/utils";
 import { Crosshair, Layers, Locate, Minus, Plus, Route } from "lucide-react";
 import { StatusBadge } from "./primitives";
@@ -41,11 +42,12 @@ export function MissionMap({
   const telemetry = droneTelemetry ?? contextTelemetry;
   const displayedWaypoints = plannedWaypoints ?? waypoints;
   const [zoom, setZoom] = useState(1);
+  const [zoomCenter, setZoomCenter] = useState<{ lat: number; lng: number }>();
   const [showRoute, setShowRoute] = useState(true);
   const [showZones, setShowZones] = useState(true);
   const [centerMode, setCenterMode] = useState<"mission" | "rescue">("mission");
   const rescueFocus = verifiedRescueTargets.find((target) => !target.simulatedLocation);
-  const bounds = useMemo(() => {
+  const baseBounds = useMemo(() => {
     if (centerMode !== "rescue" || !rescueFocus) return MAP_BOUNDS;
     const halfSpanMeters = Math.max(250, (rescueFocus.accuracyMeters ?? 50) * 3);
     const latDelta = halfSpanMeters / 111_320;
@@ -57,6 +59,11 @@ export function MissionMap({
       maxLng: rescueFocus.lng + lngDelta,
     };
   }, [centerMode, rescueFocus]);
+  // Zoom by narrowing the bounds, so markers stay sharp and aligned with the basemap.
+  const bounds = useMemo(
+    () => (zoom === 1 && !zoomCenter ? baseBounds : zoomBounds(baseBounds, zoom, zoomCenter)),
+    [baseBounds, zoom, zoomCenter],
+  );
 
   const drone = project(telemetry.lat, telemetry.lng, bounds);
   const completed = useMemo(
@@ -106,12 +113,12 @@ export function MissionMap({
       )}
 
       <div className="absolute inset-0 bg-surface">
-        <div className="tech-grid absolute inset-0 opacity-60" />
+        <Basemap bounds={bounds} attributionClassName="bottom-1 left-1/2 -translate-x-1/2" />
+        <div className="tech-grid absolute inset-0 opacity-25" />
         <div className="absolute inset-0 bg-[radial-gradient(80%_60%_at_50%_45%,color-mix(in_oklab,var(--secondary)_10%,transparent),transparent_70%)]" />
         <svg
           viewBox="0 0 100 100"
           className="absolute inset-0 size-full"
-          style={{ transform: `scale(${zoom})`, transformOrigin: "center" }}
           preserveAspectRatio="none"
         >
           {showZones && (
@@ -312,9 +319,25 @@ export function MissionMap({
       {/* controls */}
       <div className="absolute bottom-3 right-3 z-10 flex flex-col gap-1.5">
         {[
-          { icon: Plus, label: "Zoom in", act: () => setZoom((z) => Math.min(z + 0.25, 2.5)) },
-          { icon: Minus, label: "Zoom out", act: () => setZoom((z) => Math.max(z - 0.25, 1)) },
-          { icon: Crosshair, label: "Center on drone", act: () => setZoom(1) },
+          { icon: Plus, label: "Zoom in", act: () => setZoom((z) => Math.min(z + 0.5, 4)) },
+          {
+            icon: Minus,
+            label: "Zoom out",
+            act: () =>
+              setZoom((z) => {
+                const next = Math.max(z - 0.5, 1);
+                if (next === 1) setZoomCenter(undefined);
+                return next;
+              }),
+          },
+          {
+            icon: Crosshair,
+            label: "Center on drone",
+            act: () => {
+              setZoomCenter({ lat: telemetry.lat, lng: telemetry.lng });
+              setZoom((z) => Math.max(z, 2));
+            },
+          },
           ...(rescueFocus
             ? [
                 {
@@ -324,6 +347,7 @@ export function MissionMap({
                   act: () => {
                     setCenterMode((mode) => (mode === "rescue" ? "mission" : "rescue"));
                     setZoom(1);
+                    setZoomCenter(undefined);
                   },
                 },
               ]

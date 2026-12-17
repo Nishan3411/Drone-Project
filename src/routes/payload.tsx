@@ -12,13 +12,13 @@ import { evaluatePayloadEligibility } from "@/domain/payload/payload-rules";
 export const Route = createFileRoute("/payload")({
   head: () => ({
     meta: [
-      { title: "Payload Control — AegisDrone AI" },
+      { title: "Payload Control — AeroGuard" },
       {
         name: "description",
         content:
           "Safety-first payload management with AI verification, geofence validation and mandatory operator authorization before release.",
       },
-      { property: "og:title", content: "Payload Control — AegisDrone AI" },
+      { property: "og:title", content: "Payload Control — AeroGuard" },
       {
         property: "og:description",
         content: "Human-in-the-loop payload release workflow for autonomous drone delivery.",

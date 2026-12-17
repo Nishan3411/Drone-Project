@@ -8,6 +8,7 @@ import {
   type WaypointInput,
 } from "@/services/api/mission-service";
 import { useAuth } from "@/lib/auth-context";
+import { readOperatorSettings } from "@/lib/operator-settings";
 import type { Waypoint } from "@/lib/mission-types";
 import { io } from "socket.io-client";
 import { runtimeConfig } from "@/config/runtime";
@@ -225,7 +226,14 @@ function NavigationPage() {
                     </select>
                   </div>
                   <button
-                    onClick={() => void act(() => missionService.addWaypoint(selected.id, form))}
+                    onClick={() => {
+                      const { maxAltitude } = readOperatorSettings();
+                      if (form.altitude > maxAltitude)
+                        return setMessage(
+                          `Altitude ${form.altitude} m is above the ${maxAltitude} m ceiling set in Settings.`,
+                        );
+                      void act(() => missionService.addWaypoint(selected.id, form));
+                    }}
                     className="w-full rounded border border-primary/40 p-2 text-primary"
                   >
                     Add waypoint

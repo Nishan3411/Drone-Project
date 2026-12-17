@@ -1,5 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { findRescueAlert, isPersistedAlert } from "@/domain/mission/rescue-workflow";
 import { Panel, StatusBadge, DataRow } from "@/components/aegis/primitives";
 import { severityMeta } from "@/components/aegis/alert-timeline";
 import { useMission } from "@/lib/mission-store";
@@ -21,19 +22,22 @@ import {
 export const Route = createFileRoute("/alerts")({
   head: () => ({
     meta: [
-      { title: "Alert Center — AegisDrone AI" },
+      { title: "Alert Center — AeroGuard" },
       {
         name: "description",
         content:
           "Incident console for detection, navigation, payload and system alerts with severity triage and operator acknowledgement.",
       },
-      { property: "og:title", content: "Alert Center — AegisDrone AI" },
+      { property: "og:title", content: "Alert Center — AeroGuard" },
       {
         property: "og:description",
         content: "Triage live drone mission alerts by severity, category and status.",
       },
     ],
   }),
+  // ?target=RESCUE-01 opens that rescue's alert directly (used by the workflow links).
+  validateSearch: (search: Record<string, unknown>): { target?: string } =>
+    typeof search["target"] === "string" ? { target: search["target"] } : {},
   component: AlertsPage,
 });
 
@@ -73,10 +77,19 @@ function AlertsPage() {
   const [workflowError, setWorkflowError] = useState<string>();
   const [resolutionNote, setResolutionNote] = useState("");
   const [actionReason, setActionReason] = useState("");
+  const [authorizationReason, setAuthorizationReason] = useState("");
   const rescueTarget = useMemo(
     () => verifiedRescueTargets.find((target) => target.id === open?.rescueTargetId),
     [open?.rescueTargetId, verifiedRescueTargets],
   );
+  // Start from the AI's suggestion for this person; the operator can change it.
+  const suggestedKind = rescueTarget?.assessment?.payloadKind;
+  useEffect(() => {
+    if (suggestedKind) setPayloadKind(suggestedKind);
+    setQuantity(1);
+    setAuthorizationReason("");
+  }, [rescueTarget?.id, suggestedKind]);
+  const needsJustification = !!rescueTarget && rescueTarget.confidence < 90;
   const locationReady =
     !rescueTarget ||
     rescueTarget.simulatedLocation ||
@@ -90,6 +103,34 @@ function AlertsPage() {
   useEffect(() => {
     void hydrateRescueWorkflow().catch(() => undefined);
   }, [hydrateRescueWorkflow]);
+
+  const { target: linkedTargetId } = Route.useSearch();
+  const openedForTarget = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!linkedTargetId || openedForTarget.current === linkedTargetId) return;
+    const target = verifiedRescueTargets.find((item) => item.id === linkedTargetId);
+    const match = target
+      ? findRescueAlert(alerts, target)
+      : alerts.find((item) => item.rescueTargetId === linkedTargetId);
+    // Wait for the server copy; the instant local copy cannot be acknowledged or resolved.
+    if (!match || !isPersistedAlert(match)) return;
+    openedForTarget.current = linkedTargetId;
+    const rescueTargetId = target?.id ?? match.rescueTargetId;
+    setOpen({ ...match, ...(rescueTargetId ? { rescueTargetId } : {}) });
+  }, [alerts, linkedTargetId, verifiedRescueTargets]);
+
+  // Keep the open alert in step with the store, so changes made elsewhere (another operator,
+  // the guided demo) show up in the sheet without reopening it.
+  useEffect(() => {
+    setOpen((current) => {
+      if (!current) return current;
+      const latest = alerts.find((item) => item.id === current.id);
+      if (!latest || (latest.status === current.status && latest.updatedAt === current.updatedAt))
+        return current;
+      const rescueTargetId = current.rescueTargetId ?? latest.rescueTargetId;
+      return { ...latest, ...(rescueTargetId ? { rescueTargetId } : {}) };
+    });
+  }, [alerts]);
 
   const runWorkflow = async (action: () => Promise<void>) => {
     setWorkflowBusy(true);
@@ -241,7 +282,7 @@ function AlertsPage() {
               return (
                 <tr
                   key={a.id}
-                  className="border-b border-border/60 transition-colors hover:bg-elevated/50"
+                  className="animate-enter border-b border-border/60 transition-colors hover:bg-elevated/50"
                 >
                   <td className="num px-4 py-2 text-muted-foreground">{a.time}</td>
                   <td className="px-4 py-2">
@@ -288,6 +329,28 @@ function AlertsPage() {
                 </tr>
               );
             })}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={8} className="px-4 py-14 text-center">
+                  <CheckCircle2 className="mx-auto mb-3 size-8 text-success/70" aria-hidden />
+                  <div className="text-[13px] font-semibold text-foreground">
+                    {filter === "All"
+                      ? "No alerts for this mission"
+                      : `No ${filter.toLowerCase()} alerts`}
+                  </div>
+                  <p className="mx-auto mt-1 max-w-md text-[12px] text-muted-foreground">
+                    Alerts appear here when AI flags a person and an operator verifies it, or when
+                    navigation, payload or system checks need attention.
+                  </p>
+                  <Link
+                    to="/detection"
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-sm border border-primary/40 bg-primary/10 px-3 py-1.5 text-[12px] font-semibold text-primary hover:bg-primary/20"
+                  >
+                    Open Rescue Detection
+                  </Link>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </Panel>
@@ -433,6 +496,18 @@ function AlertsPage() {
                   </a>
                   {rescueTarget.status === "VERIFIED" && user?.role !== "observer" && (
                     <>
+                      {rescueTarget.assessment && (
+                        <div className="rounded-sm border border-primary/30 bg-primary/5 p-2 text-[11px]">
+                          <div className="font-semibold text-foreground">
+                            AI suggestion: {rescueTarget.assessment.label}
+                          </div>
+                          <ul className="mt-1 list-disc pl-4 text-muted-foreground">
+                            {rescueTarget.assessment.reasons.map((reason) => (
+                              <li key={reason}>{reason}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                       <label className="block text-[11px] font-semibold">
                         Required payload
                         <select
@@ -498,11 +573,34 @@ function AlertsPage() {
                       )}
                     </>
                   )}
+                  {rescueTarget.status === "PENDING" &&
+                    user?.role === "commander" &&
+                    needsJustification && (
+                      <label className="block text-[11px] font-semibold text-warning">
+                        AI confidence is {rescueTarget.confidence.toFixed(1)}% (below 90%). Why is
+                        this delivery justified? This is recorded in the audit log.
+                        <textarea
+                          aria-label="Authorization justification"
+                          value={authorizationReason}
+                          onChange={(event) => setAuthorizationReason(event.target.value)}
+                          placeholder="e.g. Person visibly stranded on a submerged vehicle in the drone video"
+                          className="mt-1 min-h-16 w-full rounded-sm border border-border bg-background p-2 text-xs font-normal text-foreground"
+                        />
+                      </label>
+                    )}
                   {rescueTarget.status === "PENDING" && user?.role === "commander" && (
                     <button
-                      disabled={workflowBusy || rescueTarget.confidence < 90}
+                      disabled={
+                        workflowBusy ||
+                        (needsJustification && authorizationReason.trim().length < 15)
+                      }
                       onClick={() =>
-                        void runWorkflow(() => authorizeRescueDelivery(rescueTarget.id))
+                        void runWorkflow(() =>
+                          authorizeRescueDelivery(
+                            rescueTarget.id,
+                            needsJustification ? authorizationReason.trim() : undefined,
+                          ),
+                        )
                       }
                       className="flex w-full items-center justify-center gap-2 rounded-sm border border-warning/50 bg-warning/12 py-2 text-[11px] font-bold uppercase tracking-wider text-warning disabled:opacity-50"
                     >
@@ -532,9 +630,17 @@ function AlertsPage() {
                     </button>
                   )}
                   {rescueTarget.status === "DELIVERED" && (
-                    <div className="rounded-sm border border-success/40 bg-success/10 p-2 text-center text-[11px] font-bold text-success">
-                      SIMULATED DELIVERY CONFIRMED
-                    </div>
+                    <>
+                      <div className="rounded-sm border border-success/40 bg-success/10 p-2 text-center text-[11px] font-bold text-success">
+                        SIMULATED DELIVERY CONFIRMED
+                      </div>
+                      <Link
+                        to="/history"
+                        className="flex w-full items-center justify-center gap-2 rounded-sm bg-primary py-2 text-[11px] font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90"
+                      >
+                        View mission record →
+                      </Link>
+                    </>
                   )}
                   {workflowError && (
                     <p role="alert" className="text-[11px] text-destructive">

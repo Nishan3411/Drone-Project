@@ -19,13 +19,13 @@ import { RescueDetectionStudio } from "@/features/rescue-detection/rescue-detect
 export const Route = createFileRoute("/detection")({
   head: () => ({
     meta: [
-      { title: "Live Detection — AegisDrone AI" },
+      { title: "Live Detection — AeroGuard" },
       {
         name: "description",
         content:
           "Edge-AI object detection workspace with live bounding boxes, track status and confidence history for every detected target.",
       },
-      { property: "og:title", content: "Live Detection — AegisDrone AI" },
+      { property: "og:title", content: "Live Detection — AeroGuard" },
       {
         property: "og:description",
         content: "Real-time AI detection and tracking workspace for autonomous drone missions.",

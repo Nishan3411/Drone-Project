@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { hash } from "bcryptjs";
+import { env } from "../config/env";
 import { db } from "./mysql";
 
-const passwordHash = await hash("AegisDemo!2026", 12);
+if (env.NODE_ENV === "production") {
+  console.error("Refusing to seed demo accounts: NODE_ENV=production.");
+  process.exit(1);
+}
+
+const seedPassword = process.env["SEED_PASSWORD"] || "AegisDemo!2026";
+const passwordHash = await hash(seedPassword, 12);
 for (const user of [
   ["OBS-101", "observer@aegis.local", "Anita Observer", "observer"],
   ["OPS-114", "operator@aegis.local", "Rahul Operator", "operator"],
@@ -10,7 +17,7 @@ for (const user of [
   ["ADM-001", "admin@aegis.local", "System Administrator", "admin"],
 ] as const) {
   await db.execute(
-    "INSERT INTO users (id,email,password_hash,display_name,role,status,must_change_password,email_verified_at) VALUES (?,?,?,?,?,'ACTIVE',FALSE,NOW(3)) ON DUPLICATE KEY UPDATE display_name=VALUES(display_name),role=VALUES(role),status='ACTIVE',must_change_password=FALSE,email_verified_at=COALESCE(email_verified_at,NOW(3))",
+    "INSERT INTO users (id,email,password_hash,display_name,role,status,must_change_password,email_verified_at) VALUES (?,?,?,?,?,'ACTIVE',FALSE,NOW(3)) ON DUPLICATE KEY UPDATE display_name=VALUES(display_name)",
     [user[0], user[1], passwordHash, user[2], user[3]],
   );
 }
@@ -53,4 +60,6 @@ await db.execute(
   ["AG-2026-042", "OPS-114", "DEMO_SEEDED", JSON.stringify({ seedId: randomUUID() })],
 );
 await db.end();
-console.log("Aegis demo data seeded; demo login: commander@aegis.local / AegisDemo!2026");
+console.log(
+  `Aegis demo data seeded; demo login: commander@aegis.local (password ${process.env["SEED_PASSWORD"] ? "from SEED_PASSWORD" : "is the documented demo default"})`,
+);

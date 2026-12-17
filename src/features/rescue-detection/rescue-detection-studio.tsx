@@ -5,23 +5,50 @@ import {
   Loader2,
   LocateFixed,
   MapPin,
+  Pause,
   Play,
   ShieldCheck,
+  Sparkles,
   Square,
   Upload,
   Video,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Link } from "@tanstack/react-router";
 import { Panel, StatusBadge } from "@/components/aegis/primitives";
 import { useMission } from "@/lib/mission-store";
+import {
+  PRESENT_DETECT_EVENT,
+  PRESENT_DETECT_FAILED_EVENT,
+  PRESENT_DETECTED_EVENT,
+} from "@/lib/presenter-bus";
 import { useAuth } from "@/lib/auth-context";
 import type { RescueLocation } from "@/lib/mission-types";
 import { rescueDetectionService } from "@/services/api/rescue-detection-service";
+import { ApiError } from "@/services/api/api-client";
+import { cn } from "@/lib/utils";
+import {
+  assessNeeds,
+  PAYLOAD_LABEL,
+  PRIORITY_LABEL,
+  waterAroundBox,
+  type NeedsAssessment,
+} from "./needs-assessment";
+import { estimateGroundPosition } from "./georeference";
 import { acceptedImageTypes, acceptedVideoTypes, rescueDetectionConfig } from "./config";
 import { CentroidTracker } from "./tracker";
 import type { RawModelDetection, RescueDetection, RescueSource, VerificationStatus } from "./types";
 import { detectRelevantObjects, detectorModelInfo } from "./yolo-detector";
 import { cameraErrorMessage, validateMediaFile } from "./media-validation";
+
+/** Bundled flood clip (Indian Air Force, GODL-India) and the part of it that shows the rescue. */
+const FLOOD_SAMPLE = {
+  url: "/samples/flood-rescue.webm",
+  start: 12,
+  end: 43,
+  credit: "Video: Indian Air Force / Government of India, Chitravati river floods (GODL-India)",
+};
+const MIN_REASON_LENGTH = 15;
 
 const activityLabel = {
   movement_detected: "Possible activity - movement detected",
@@ -32,8 +59,9 @@ const activityLabel = {
 function simulatedLocation(trackId: string): RescueLocation {
   const n = Number(trackId.replace(/\D/g, "")) || 1;
   return {
-    lat: 22.3071 + n * 0.00012,
-    lng: 73.1812 + n * 0.00009,
+    // Inside the demo mission area, near the briefed target, so the map and ETA make sense.
+    lat: 23.0225 + n * 0.00012,
+    lng: 72.5714 + n * 0.00009,
     accuracyMeters: null,
     timestamp: new Date().toISOString(),
     source: "simulated",
@@ -52,8 +80,24 @@ type CapturedPosition = {
 };
 
 export function RescueDetectionStudio() {
-  const { mission, demoMode, upsertRescueDetection, recordRescueDecision, confirmRescueTarget } =
-    useMission();
+  const {
+    mission,
+    demoMode,
+    telemetry,
+    upsertRescueDetection,
+    recordRescueDecision,
+    confirmRescueTarget,
+  } = useMission();
+  // Latest drone pose, read when a person's ground position is estimated.
+  const telemetryRef = useRef(telemetry);
+  telemetryRef.current = telemetry;
+  const assessmentsRef = useRef(new Map<string, NeedsAssessment>());
+  const [assessments, setAssessments] = useState(new Map<string, NeedsAssessment>());
+  const clipRef = useRef<{ start: number; end: number } | null>(null);
+  const [videoCredit, setVideoCredit] = useState<string>();
+  const [frozen, setFrozen] = useState(false);
+  const [justifying, setJustifying] = useState<string>();
+  const [justification, setJustification] = useState("");
   const { user } = useAuth();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -73,26 +117,44 @@ export function RescueDetectionStudio() {
   const [status, setStatus] = useState("Select a camera, image, or video source.");
   const [modelState, setModelState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [error, setError] = useState<string>();
+  const [confirmedTargetIds, setConfirmedTargetIds] = useState<string[]>([]);
   const [capturedPosition, setCapturedPosition] = useState<CapturedPosition>();
   const [locating, setLocating] = useState(false);
   const [rawPredictions, setRawPredictions] = useState<RawModelDetection[]>([]);
   const [metrics, setMetrics] = useState({ inferenceMs: 0, fps: 0 });
 
   const locationFor = useCallback(
-    (trackId: string) =>
-      capturedPosition
-        ? {
-            lat: capturedPosition.lat,
-            lng: capturedPosition.lng,
-            accuracyMeters:
-              capturedPosition.source === "device_gps" ? capturedPosition.accuracy : null,
-            timestamp: capturedPosition.capturedAt,
-            source: capturedPosition.source,
-            operatorConfirmed: capturedPosition.operatorConfirmed,
-          }
-        : demoMode
-          ? simulatedLocation(trackId)
-          : null,
+    (detection: RescueDetection): RescueLocation | null => {
+      if (capturedPosition)
+        return {
+          lat: capturedPosition.lat,
+          lng: capturedPosition.lng,
+          accuracyMeters:
+            capturedPosition.source === "device_gps" ? capturedPosition.accuracy : null,
+          timestamp: capturedPosition.capturedAt,
+          source: capturedPosition.source,
+          operatorConfirmed: capturedPosition.operatorConfirmed,
+        };
+      if (!demoMode) return null;
+      // Demo: estimate where the person is on the ground from the (simulated) drone's position,
+      // height, heading and camera angle, so every person gets their own map position.
+      const canvas = canvasRef.current;
+      if (!canvas?.width || !canvas.height) return simulatedLocation(detection.trackId);
+      const pose = telemetryRef.current;
+      const estimate = estimateGroundPosition(
+        detection.bbox,
+        { width: canvas.width, height: canvas.height },
+        { lat: pose.lat, lng: pose.lng, altitude: pose.altitude, heading: pose.heading },
+      );
+      return {
+        lat: estimate.lat,
+        lng: estimate.lng,
+        accuracyMeters: estimate.accuracyMeters,
+        timestamp: new Date().toISOString(),
+        source: "simulated",
+        operatorConfirmed: false,
+      };
+    },
     [capturedPosition, demoMode],
   );
 
@@ -136,29 +198,44 @@ export function RescueDetectionStudio() {
     );
   };
 
-  const drawBoxes = useCallback((ctx: CanvasRenderingContext2D, items: RescueDetection[]) => {
-    ctx.lineWidth = 3;
-    ctx.font = "600 15px ui-monospace, monospace";
-    for (const detection of items) {
-      const { x, y, width, height } = detection.bbox;
-      const color = detection.objectType === "person" ? "#22d3ee" : "#f59e0b";
-      const classLabel = detection.needsReview
-        ? `POSSIBLE ${detection.className.toUpperCase()}`
-        : detection.className.toUpperCase();
-      const label = `${classLabel} ${detection.trackId.toUpperCase()} ${(detection.confidence * 100).toFixed(1)}%`;
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.strokeRect(x, y, width, height);
-      const labelWidth = ctx.measureText(label).width + 12;
-      ctx.fillRect(x, Math.max(0, y - 24), labelWidth, 24);
-      ctx.fillStyle = "#07131a";
-      ctx.fillText(label, x + 6, Math.max(17, y - 7));
-    }
-  }, []);
+  const drawBoxes = useCallback(
+    (ctx: CanvasRenderingContext2D, items: RescueDetection[], reveal = 1) => {
+      // Scale with the source resolution so labels stay legible after the frame is shrunk to fit.
+      const fontPx = Math.max(15, Math.round(ctx.canvas.width / 55));
+      const labelHeight = Math.round(fontPx * 1.6);
+      ctx.lineWidth = Math.max(3, Math.round(fontPx / 5));
+      ctx.font = `600 ${fontPx}px ui-monospace, monospace`;
+      for (const detection of items) {
+        const box = detection.bbox;
+        // reveal < 1 grows the box out from its centre (draw-in animation); labels appear at the end.
+        const width = box.width * reveal;
+        const height = box.height * reveal;
+        const x = box.x + (box.width - width) / 2;
+        const y = box.y + (box.height - height) / 2;
+        const color = detection.objectType === "person" ? "#22d3ee" : "#f59e0b";
+        const className = detection.className.toUpperCase();
+        const track = detection.trackId.toUpperCase();
+        // Track ids already start with the class name ("person #01"); don't print it twice.
+        const subject = track.startsWith(className) ? track : `${className} ${track}`;
+        const label = `${detection.needsReview ? "POSSIBLE " : ""}${subject} · ${(detection.confidence * 100).toFixed(1)}%`;
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.strokeRect(x, y, width, height);
+        if (reveal < 1) continue;
+        const labelWidth = ctx.measureText(label).width + fontPx;
+        const labelTop = Math.max(0, y - labelHeight);
+        ctx.fillRect(x, labelTop, labelWidth, labelHeight);
+        ctx.fillStyle = "#07131a";
+        ctx.fillText(label, x + fontPx / 2, labelTop + labelHeight * 0.72);
+      }
+    },
+    [],
+  );
 
   const analyzeCanvas = useCallback(
-    async (activeSource: RescueSource) => {
-      const canvas = canvasRef.current;
+    async (activeSource: RescueSource, frameCanvas?: HTMLCanvasElement) => {
+      // Analyse a clean copy of the frame: the display canvas also carries the drawn boxes.
+      const canvas = frameCanvas ?? canvasRef.current;
       if (!canvas || inferenceBusy.current) return;
       inferenceBusy.current = true;
       setModelState((current) => (current === "idle" ? "loading" : current));
@@ -178,6 +255,33 @@ export function RescueDetectionStudio() {
             ...detection,
             status: decisionsRef.current.get(detection.detectionId) ?? detection.status,
           }));
+        // What help does each person need? Judged from the same clean frame the AI saw.
+        const people = next.filter((item) => item.objectType === "person");
+        if (people.length) {
+          const pixels = canvas
+            .getContext("2d", { willReadFrequently: true })
+            ?.getImageData(0, 0, canvas.width, canvas.height).data;
+          if (pixels) {
+            const map = new Map(assessmentsRef.current);
+            for (const person of people) {
+              const stationarySec =
+                person.activity === "stationary"
+                  ? (Date.parse(person.lastSeen) - Date.parse(person.firstSeen)) / 1000
+                  : 0;
+              map.set(
+                person.detectionId,
+                assessNeeds({
+                  box: person.bbox,
+                  others: people.filter((other) => other !== person).map((other) => other.bbox),
+                  waterFraction: waterAroundBox(pixels, canvas.width, canvas.height, person.bbox),
+                  stationarySec,
+                }),
+              );
+            }
+            assessmentsRef.current = map;
+            setAssessments(map);
+          }
+        }
         detectionsRef.current = next;
         setDetections(next);
         setStatus(
@@ -186,7 +290,7 @@ export function RescueDetectionStudio() {
             : "AI analysis completed: no supported object detected.",
         );
         for (const detection of next) {
-          const location = locationFor(detection.trackId);
+          const location = locationFor(detection);
           if (!location) {
             setStatus(
               "LIVE MODE: capture a camera-device or drone GNSS location before submitting detections.",
@@ -221,21 +325,31 @@ export function RescueDetectionStudio() {
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
     }
+    // Bundled sample: loop the part of the clip that shows the people in the water.
+    const clip = clipRef.current;
+    if (clip && video.currentTime >= clip.end) video.currentTime = clip.start;
     const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      drawBoxes(ctx, detectionsRef.current);
-    }
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     frame.current += 1;
     const sampleInterval =
       1000 /
       (sourceRef.current === "video"
         ? rescueDetectionConfig.videoSampleFps
         : Math.max(1, 30 / rescueDetectionConfig.frameSkip));
-    if (window.performance.now() - lastInferenceAt.current >= sampleInterval && sourceRef.current) {
+    if (
+      window.performance.now() - lastInferenceAt.current >= sampleInterval &&
+      sourceRef.current &&
+      !inferenceBusy.current
+    ) {
       lastInferenceAt.current = window.performance.now();
-      void analyzeCanvas(sourceRef.current);
+      const snapshot = document.createElement("canvas");
+      snapshot.width = canvas.width;
+      snapshot.height = canvas.height;
+      snapshot.getContext("2d")?.drawImage(canvas, 0, 0);
+      void analyzeCanvas(sourceRef.current, snapshot);
     }
+    drawBoxes(ctx, detectionsRef.current);
     animationRef.current = requestAnimationFrame(renderLoop);
   }, [analyzeCanvas, drawBoxes]);
 
@@ -250,6 +364,9 @@ export function RescueDetectionStudio() {
     }
     setSource(undefined);
     sourceRef.current = undefined;
+    clipRef.current = null;
+    setVideoCredit(undefined);
+    setFrozen(false);
     setStatus("Detection stopped. Select a source to continue.");
   }, []);
 
@@ -287,7 +404,40 @@ export function RescueDetectionStudio() {
     }
   };
 
-  const loadFile = async (file: File) => {
+  // One-click demo: real AI analysis of a real flood rescue clip, no camera or upload needed.
+  const loadSample = async () => {
+    setError(undefined);
+    try {
+      const response = await fetch(FLOOD_SAMPLE.url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+      await loadFile(new File([blob], "flood-rescue.webm", { type: "video/webm" }), {
+        start: FLOOD_SAMPLE.start,
+        end: FLOOD_SAMPLE.end,
+        credit: FLOOD_SAMPLE.credit,
+      });
+    } catch {
+      setError("The flood video could not be loaded. Upload an image or video instead.");
+    }
+  };
+
+  /** Freeze the video on the current frame so the operator can review each person calmly. */
+  const toggleFreeze = async () => {
+    const video = videoRef.current;
+    if (!video || sourceRef.current !== "video") return;
+    if (!video.paused) {
+      video.pause();
+      if (animationRef.current) cancelAnimationFrame(animationRef.current);
+      setFrozen(true);
+      setStatus("Frame frozen for review. Resume to keep scanning.");
+      return;
+    }
+    await video.play();
+    setFrozen(false);
+    animationRef.current = requestAnimationFrame(renderLoop);
+  };
+
+  const loadFile = async (file: File, clip?: { start: number; end: number; credit: string }) => {
     setError(undefined);
     const validationError = validateMediaFile(file);
     if (validationError) return setError(validationError);
@@ -301,6 +451,9 @@ export function RescueDetectionStudio() {
     detectionsRef.current = [];
     setDetections([]);
     frame.current = 0;
+    assessmentsRef.current = new Map();
+    setAssessments(new Map());
+    setConfirmedTargetIds([]);
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     objectUrlRef.current = URL.createObjectURL(file);
     if (image) {
@@ -317,7 +470,20 @@ export function RescueDetectionStudio() {
       sourceRef.current = "image";
       await analyzeCanvas("image");
       const ctx = canvas.getContext("2d");
-      if (ctx) drawBoxes(ctx, detectionsRef.current);
+      if (ctx) {
+        // Boxes draw themselves onto the still image over ~450 ms.
+        const started = performance.now();
+        const step = (now: number) => {
+          const t = Math.min(1, (now - started) / 450);
+          const eased = 1 - (1 - t) ** 3;
+          ctx.drawImage(element, 0, 0);
+          drawBoxes(ctx, detectionsRef.current, t >= 1 ? 1 : eased);
+          if (t < 1) requestAnimationFrame(step);
+        };
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+          drawBoxes(ctx, detectionsRef.current);
+        else requestAnimationFrame(step);
+      }
     } else {
       const element = videoRef.current!;
       element.src = objectUrlRef.current;
@@ -330,6 +496,12 @@ export function RescueDetectionStudio() {
         element.duration > rescueDetectionConfig.maxVideoDurationSec
       )
         return setError("UNSUPPORTED_MEDIA: video duration exceeds 5 minutes.");
+      clipRef.current = clip
+        ? { start: clip.start, end: Math.min(clip.end, element.duration) }
+        : null;
+      setVideoCredit(clip?.credit);
+      setFrozen(false);
+      if (clip) element.currentTime = clip.start;
       await element.play();
       setSource("video");
       sourceRef.current = "video";
@@ -341,7 +513,19 @@ export function RescueDetectionStudio() {
   const verify = async (
     detection: RescueDetection,
     decision: Exclude<VerificationStatus, "awaiting_verification">,
-  ) => {
+    operatorReason?: string,
+  ): Promise<string | undefined> => {
+    const assessment = assessmentsRef.current.get(detection.detectionId);
+    if (
+      decision === "confirmed_person" &&
+      detection.needsReview &&
+      (operatorReason?.trim().length ?? 0) < MIN_REASON_LENGTH
+    ) {
+      setError(
+        `Low AI confidence: describe what you can see (at least ${MIN_REASON_LENGTH} characters) to confirm this person.`,
+      );
+      return undefined;
+    }
     decisionsRef.current.set(detection.detectionId, decision);
     recordRescueDecision(detection, decision);
     setDetections((items) =>
@@ -352,31 +536,114 @@ export function RescueDetectionStudio() {
     detectionsRef.current = detectionsRef.current.map((item) =>
       item.detectionId === detection.detectionId ? { ...item, status: decision } : item,
     );
-    const location = locationFor(detection.trackId);
+    const location = locationFor(detection);
     if (!location) {
       setError("Live mode requires a confirmed camera-device or drone GNSS location.");
-      return;
+      return undefined;
     }
+    const baseReason =
+      decision === "confirmed_person"
+        ? operatorReason?.trim() ||
+          "Operator confirmed a visible person from the current AI media evidence."
+        : decision === "needs_inspection"
+          ? "Operator requested additional inspection of the current AI media evidence."
+          : "Operator rejected the current AI media evidence as a false detection.";
+    const reason = (
+      assessment && decision === "confirmed_person"
+        ? `${baseReason} AI needs assessment: ${assessment.label}; suggested ${PAYLOAD_LABEL[assessment.payloadKind]}.`
+        : baseReason
+    ).slice(0, 500);
     try {
-      await rescueDetectionService.verify(
-        detection.detectionId,
-        decision,
-        location,
-        decision === "confirmed_person"
-          ? "Operator confirmed a visible person from the current AI media evidence."
-          : decision === "needs_inspection"
-            ? "Operator requested additional inspection of the current AI media evidence."
-            : "Operator rejected the current AI media evidence as a false detection.",
-      );
-    } catch {
+      await rescueDetectionService.verify(detection.detectionId, decision, location, reason);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        // The server refused (e.g. missing justification): do not pretend it was confirmed.
+        setError(cause.message);
+        return undefined;
+      }
       setError("Backend unavailable. Decision is shown locally but was not persisted.");
     }
     if (decision === "confirmed_person" && detection.objectType === "person") {
-      confirmRescueTarget(detection, location);
+      const targetId = confirmRescueTarget(detection, location, assessment);
+      setConfirmedTargetIds((ids) => (ids.includes(targetId) ? ids : [...ids, targetId]));
+      return targetId;
     }
+    return undefined;
   };
 
+  // Guided demo: scan the flood clip until the AI sees people in danger, freeze on that frame,
+  // then confirm each of them (most urgent first), exactly as an operator would.
+  const presentRef = useRef<() => Promise<void>>(async () => undefined);
+  presentRef.current = async () => {
+    const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+    const inDangerNow = () =>
+      detectionsRef.current.filter(
+        (item) =>
+          item.objectType === "person" &&
+          (assessmentsRef.current.get(item.detectionId)?.priority ?? 3) <= 2,
+      );
+    await loadSample();
+    const deadline = Date.now() + 25_000;
+    let bestCount = 0;
+    while (Date.now() < deadline) {
+      await sleep(400);
+      const count = inDangerNow().length;
+      bestCount = Math.max(bestCount, count);
+      if (count >= 2) break;
+    }
+    if (videoRef.current && !videoRef.current.paused) await toggleFreeze();
+    await sleep(800); // let an inference already in flight settle on the frozen frame
+    const byUrgency = (a: RescueDetection, b: RescueDetection) =>
+      (assessmentsRef.current.get(a.detectionId)?.priority ?? 3) -
+        (assessmentsRef.current.get(b.detectionId)?.priority ?? 3) || b.confidence - a.confidence;
+    const candidates = (inDangerNow().length ? inDangerNow() : detectionsRef.current)
+      .filter((item) => item.objectType === "person")
+      .sort(byUrgency);
+    // One box per person: skip a box whose centre sits inside one already chosen.
+    const chosen: RescueDetection[] = [];
+    for (const person of candidates) {
+      const cx = person.bbox.x + person.bbox.width / 2;
+      const cy = person.bbox.y + person.bbox.height / 2;
+      const inside = chosen.some(
+        (c) =>
+          cx >= c.bbox.x &&
+          cx <= c.bbox.x + c.bbox.width &&
+          cy >= c.bbox.y &&
+          cy <= c.bbox.y + c.bbox.height,
+      );
+      if (!inside) chosen.push(person);
+    }
+    const people = chosen.slice(0, 3);
+    if (!people.length) {
+      window.dispatchEvent(new Event(PRESENT_DETECT_FAILED_EVENT));
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent(PRESENT_DETECTED_EVENT, { detail: { count: people.length } }),
+    );
+    await sleep(4000);
+    for (const person of people) {
+      const assessment = assessmentsRef.current.get(person.detectionId);
+      const reason = person.needsReview
+        ? `Operator checked the frozen frame: a person ${
+            assessment?.situation === "in_water" ? "stranded in the flood water" : "is visible"
+          }, partly hidden, so AI confidence is low.`
+        : undefined;
+      await verify(person, "confirmed_person", reason);
+      await sleep(1500);
+    }
+  };
+  useEffect(() => {
+    const run = () => void presentRef.current();
+    window.addEventListener(PRESENT_DETECT_EVENT, run);
+    return () => window.removeEventListener(PRESENT_DETECT_EVENT, run);
+  }, []);
+
   const persons = detections.filter((item) => item.objectType === "person").length;
+  const inDanger = detections.filter(
+    (item) =>
+      item.objectType === "person" && (assessments.get(item.detectionId)?.priority ?? 3) <= 2,
+  ).length;
   const animals = detections.length - persons;
   const highestPerson = Math.max(
     0,
@@ -411,6 +678,20 @@ export function RescueDetectionStudio() {
                 ? "Refresh Location + Photo"
                 : "Capture My Location + Photo"}
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void loadSample()}
+            className="border-primary/50 text-primary hover:bg-primary/10"
+          >
+            <Sparkles className="size-4" /> Try flood video
+          </Button>
+          {source === "video" && (
+            <Button size="sm" variant="outline" onClick={() => void toggleFreeze()}>
+              {frozen ? <Play className="size-4" /> : <Pause className="size-4" />}
+              {frozen ? "Resume video" : "Freeze frame"}
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={stop}>
             <Square className="size-4" /> Stop
           </Button>
@@ -437,6 +718,26 @@ export function RescueDetectionStudio() {
             </span>
           )}
         </div>
+        {confirmedTargetIds.length > 0 && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-success/40 bg-success/10 p-3 text-sm"
+          >
+            <span className="text-success">
+              <strong>{confirmedTargetIds.join(", ")}</strong> confirmed.{" "}
+              {confirmedTargetIds.length > 1
+                ? `${confirmedTargetIds.length} rescue alerts were raised, most urgent first.`
+                : "A rescue alert was raised for the response team."}
+            </span>
+            <Link
+              to="/alerts"
+              search={{ target: confirmedTargetIds[0] }}
+              className="inline-flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[12px] font-semibold text-primary-foreground hover:bg-primary/90"
+            >
+              Open rescue alert →
+            </Link>
+          </div>
+        )}
         {error && (
           <div
             role="alert"
@@ -583,7 +884,7 @@ export function RescueDetectionStudio() {
           </div>
         )}
         <div className="grid gap-3 xl:grid-cols-[2fr_1fr]">
-          <div className="relative min-h-[420px] overflow-hidden rounded-sm border border-border bg-black">
+          <div className="relative aspect-video max-h-[70vh] self-start overflow-hidden rounded-sm border border-border bg-black">
             <video ref={videoRef} className="hidden" muted playsInline onEnded={stop} />
             <img ref={imageRef} className="hidden" alt="Uploaded detection source" />
             <canvas ref={canvasRef} className="absolute inset-0 size-full object-contain" />
@@ -600,6 +901,16 @@ export function RescueDetectionStudio() {
             <div className="absolute bottom-2 left-2 rounded bg-background/85 px-2 py-1 text-xs">
               {status}
             </div>
+            {videoCredit && (
+              <div className="absolute right-2 top-2 max-w-[60%] rounded bg-background/80 px-2 py-1 text-[10px] text-muted-foreground">
+                {videoCredit}
+              </div>
+            )}
+            {frozen && (
+              <div className="absolute left-2 top-2 rounded bg-warning/90 px-2 py-1 text-[11px] font-bold text-background">
+                FRAME FROZEN FOR REVIEW
+              </div>
+            )}
           </div>
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-2 text-center xl:grid-cols-4">
@@ -612,8 +923,8 @@ export function RescueDetectionStudio() {
                 <div className="text-[10px]">DETECTED ANIMALS</div>
               </div>
               <div className="rounded border border-border p-2">
-                <div className="text-xl font-bold">0</div>
-                <div className="text-[10px]">UNKNOWN</div>
+                <div className="text-xl font-bold text-destructive">{inDanger}</div>
+                <div className="text-[10px]">IN DANGER</div>
               </div>
               <div className="rounded border border-border p-2">
                 <div className="text-xl font-bold">{(highestPerson * 100).toFixed(1)}%</div>
@@ -626,7 +937,7 @@ export function RescueDetectionStudio() {
               </div>
             ) : (
               detections.map((detection) => {
-                const location = locationFor(detection.trackId);
+                const location = locationFor(detection);
                 return (
                   <div
                     key={detection.detectionId}
@@ -660,12 +971,15 @@ export function RescueDetectionStudio() {
                       {detection.modelName} · {detection.modelVersion} · {detection.frameCount}{" "}
                       sampled frame{detection.frameCount === 1 ? "" : "s"}
                     </div>
+                    {assessments.get(detection.detectionId) && (
+                      <NeedsCard assessment={assessments.get(detection.detectionId)!} />
+                    )}
                     <div className="rounded border border-warning/30 bg-warning/5 p-2 text-xs">
                       <strong>
                         {location
                           ? capturedPosition
                             ? "CAMERA DEVICE LOCATION"
-                            : "SIMULATED TARGET LOCATION"
+                            : "ESTIMATED FROM DRONE CAMERA (SIMULATED DRONE)"
                           : "LIVE LOCATION UNAVAILABLE"}
                       </strong>
                       <br />
@@ -693,6 +1007,51 @@ export function RescueDetectionStudio() {
                             <ShieldCheck className="size-3" /> Confirmed Person
                           </Button>
                         )}
+                        {detection.objectType === "person" &&
+                          detection.needsReview &&
+                          (justifying === detection.detectionId ? (
+                            <div className="space-y-1 rounded border border-warning/40 p-2">
+                              <label className="block text-[11px] font-semibold text-warning">
+                                Low AI confidence: what do you see?
+                                <textarea
+                                  value={justification}
+                                  onChange={(event) => setJustification(event.target.value)}
+                                  placeholder="e.g. Person clearly visible on the roof of a submerged vehicle"
+                                  className="mt-1 min-h-16 w-full rounded border border-border bg-background p-2 text-xs font-normal text-foreground"
+                                />
+                              </label>
+                              <Button
+                                size="sm"
+                                className="w-full"
+                                disabled={
+                                  !location || justification.trim().length < MIN_REASON_LENGTH
+                                }
+                                onClick={() =>
+                                  void verify(detection, "confirmed_person", justification).then(
+                                    (id) => {
+                                      if (id) {
+                                        setJustifying(undefined);
+                                        setJustification("");
+                                      }
+                                    },
+                                  )
+                                }
+                              >
+                                <ShieldCheck className="size-3" /> Confirm with this reason
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setJustifying(detection.detectionId);
+                                setJustification("");
+                              }}
+                            >
+                              <ShieldCheck className="size-3" /> Confirm person (reason required)
+                            </Button>
+                          ))}
                         <Button
                           size="sm"
                           variant="outline"
@@ -730,6 +1089,42 @@ export function RescueDetectionStudio() {
           </span>
         </div>
       </Panel>
+    </div>
+  );
+}
+
+/** What the AI thinks this person needs, with its reasons, for the operator to check. */
+function NeedsCard({ assessment }: { assessment: NeedsAssessment }) {
+  const tone =
+    assessment.priority === 1
+      ? "border-destructive/50 bg-destructive/10"
+      : assessment.priority === 2
+        ? "border-warning/50 bg-warning/10"
+        : "border-border bg-elevated/40";
+  return (
+    <div className={cn("space-y-1 rounded border p-2 text-xs", tone)}>
+      <div className="flex items-center justify-between gap-2">
+        <strong className="text-[12px]">{assessment.label}</strong>
+        <StatusBadge
+          tone={
+            assessment.priority === 1
+              ? "critical"
+              : assessment.priority === 2
+                ? "warning"
+                : "neutral"
+          }
+        >
+          {PRIORITY_LABEL[assessment.priority]}
+        </StatusBadge>
+      </div>
+      <div>
+        Suggested help: <strong>{PAYLOAD_LABEL[assessment.payloadKind]}</strong>
+      </div>
+      <ul className="list-disc pl-4 text-muted-foreground">
+        {assessment.reasons.map((reason) => (
+          <li key={reason}>{reason}</li>
+        ))}
+      </ul>
     </div>
   );
 }

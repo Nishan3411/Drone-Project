@@ -5,9 +5,11 @@ function readPublicEnv(name: string): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+const browserOrigin = typeof window === "undefined" ? "" : window.location.origin;
+
 export const runtimeConfig = {
-  apiBaseUrl: readPublicEnv("VITE_API_BASE_URL") ?? "http://127.0.0.1:4000/api",
-  socketUrl: readPublicEnv("VITE_SOCKET_URL") ?? "http://127.0.0.1:4000",
+  apiBaseUrl: readPublicEnv("VITE_API_BASE_URL") ?? `${browserOrigin}/api`,
+  socketUrl: readPublicEnv("VITE_SOCKET_URL") ?? browserOrigin,
   defaultDataMode: (["live", "simulator"].includes(readPublicEnv("VITE_DATA_MODE") ?? "")
     ? readPublicEnv("VITE_DATA_MODE")
     : "demo") as DataMode,

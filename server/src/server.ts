@@ -6,6 +6,11 @@ import { registerMissionSocket } from "./sockets/mission-socket";
 import { authenticateSocket } from "./services/auth-session";
 import { initializeDroneRuntime } from "./services/drone-runtime";
 
+// Last-resort safety net: log stray async failures instead of letting Node terminate the API.
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled promise rejection", reason);
+});
+
 const app = createApp();
 const httpServer = createServer(app);
 const io = new Server(httpServer, { cors: { origin: env.CLIENT_URL, credentials: true } });

@@ -92,6 +92,9 @@ await connection.query(
   "ALTER TABLE users MODIFY role ENUM('unassigned','observer','operator','commander','admin') NOT NULL DEFAULT 'unassigned'",
 );
 await connection.query(
+  "ALTER TABLE audit_events MODIFY role ENUM('unassigned','observer','operator','commander','admin') NULL",
+);
+await connection.query(
   "UPDATE users SET status='PENDING_VERIFICATION' WHERE status='PENDING_VERIFICATION'",
 );
 await connection.query(

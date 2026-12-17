@@ -1,3 +1,4 @@
+import type { NeedsAssessment } from "@/features/rescue-detection/needs-assessment";
 export type Severity = "INFO" | "WARNING" | "HIGH" | "CRITICAL";
 export type MissionState = "IDLE" | "ACTIVE" | "PAUSED" | "RTH" | "MANUAL" | "ABORTED";
 export type TrackStatus = "TRACKING" | "MONITORING" | "LOST";
@@ -121,6 +122,8 @@ export interface VerifiedRescueTarget {
   dispatchedAt?: string;
   deliveredAt?: string;
   failureReason?: string;
+  /** AI-suggested situation and supplies, worked out from the detection frame. */
+  assessment?: NeedsAssessment;
 }
 
 export interface Waypoint {
@@ -154,7 +157,7 @@ export interface MissionRecord {
   detections: number;
   alerts: number;
   payloads: number;
-  status: "Completed" | "Aborted" | "Partial";
+  status: "Completed" | "Aborted" | "Partial" | "In Progress";
   timeline: { t: string; label: string; detail: string }[];
   path: [number, number][];
 }

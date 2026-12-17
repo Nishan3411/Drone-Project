@@ -51,9 +51,10 @@ export const authService = {
     authToken.set(response.data.token);
     return response.data.user;
   },
-  async demoLogin() {
+  async demoLogin(role?: "observer" | "operator" | "commander") {
     const response = await apiRequest<{ data: { token: string; user: AuthUser } }>("/auth/demo", {
       method: "POST",
+      ...(role ? { body: JSON.stringify({ role }) } : {}),
     });
     authToken.set(response.data.token);
     return response.data.user;

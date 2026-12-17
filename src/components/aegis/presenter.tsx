@@ -1,0 +1,388 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { Presentation, X } from "lucide-react";
+import { useMission } from "@/lib/mission-store";
+import { useAuth } from "@/lib/auth-context";
+import { alertService } from "@/services/api/alert-service";
+import {
+  findRescueAlert,
+  isPersistedAlert,
+  openRescueTargets,
+} from "@/domain/mission/rescue-workflow";
+import {
+  PRESENT_DETECT_EVENT,
+  PRESENT_DETECT_FAILED_EVENT,
+  PRESENT_DETECTED_EVENT,
+} from "@/lib/presenter-bus";
+import { cn } from "@/lib/utils";
+
+interface StepFacts {
+  people: number;
+  kitsKg: number;
+}
+
+const STEPS: { title: string; caption: (facts: StepFacts) => string }[] = [
+  {
+    title: "Mission briefing",
+    caption: () =>
+      "Drone AEGIS-D01 is surveying a flooded river. The console shows live telemetry, the map, and anyone who needs help.",
+  },
+  {
+    title: "AI scans the drone video",
+    caption: () =>
+      "An on-device YOLOv10 model analyses the flood footage frame by frame, inside the browser. No internet or cloud GPU is needed.",
+  },
+  {
+    title: "Needs assessment and human verification",
+    caption: ({ people }) =>
+      `The AI found ${people} ${people === 1 ? "person" : "people"} in the flood water and suggests what each needs. An operator confirms each one; low-confidence ones need a written reason.`,
+  },
+  {
+    title: "Commander takes ownership",
+    caption: () =>
+      "Each rescue alert is acknowledged, assigned and moved into active response, most urgent first.",
+  },
+  {
+    title: "Supply missions",
+    caption: ({ people, kitsKg }) =>
+      `Each person gets the kit the AI suggested: ${people} ${people === 1 ? "kit" : "kits"}, ${kitsKg} kg of the drone's 10 kg capacity.`,
+  },
+  {
+    title: "Human-in-the-loop authorization",
+    caption: () =>
+      "Murky flood video keeps AI confidence below 90%, so the commander must write why each delivery is justified. The server enforces it and logs it.",
+  },
+  {
+    title: "Dispatch",
+    caption: () =>
+      "The drone flies its geofenced corridor to the people. Ground responders see the ETA on their phones.",
+  },
+  {
+    title: "Delivery confirmed",
+    caption: ({ people }) =>
+      `Supplies have reached ${people === 1 ? "the person" : `all ${people} people`}.`,
+  },
+  {
+    title: "Audit trail",
+    caption: () =>
+      "Every decision, including each written justification, is recorded with who made it and when, and can be exported as a mission report.",
+  },
+];
+
+const UNIT_KG = { food: 2, medicine: 1.5, rescue_kit: 3 } as const;
+
+const REVIEWED_KEY = "aegis.workflow.reviewed";
+
+class Cancelled extends Error {}
+
+interface PresenterState {
+  running: boolean;
+  /** Why the guided demo cannot start for this user, if it cannot. */
+  unavailableReason: string | undefined;
+  start: () => void;
+  stop: () => void;
+}
+
+const PresenterContext = createContext<PresenterState | null>(null);
+
+export function usePresenter() {
+  const value = useContext(PresenterContext);
+  if (!value) throw new Error("usePresenter must be used inside PresenterProvider");
+  return value;
+}
+
+/**
+ * One-click guided demo. It drives the real rescue flow (real AI inference, real API calls,
+ * real server-side authorization) across the pages, with a caption for each stage.
+ */
+export function PresenterProvider({ children }: { children: ReactNode }) {
+  const mission = useMission();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const missionRef = useRef(mission);
+  missionRef.current = mission;
+  const runId = useRef(0);
+  const [running, setRunning] = useState(false);
+  const [step, setStep] = useState(0);
+  const [message, setMessage] = useState<string>();
+  const [finished, setFinished] = useState(false);
+  const [facts, setFacts] = useState<StepFacts>({ people: 1, kitsKg: 3 });
+
+  const unavailableReason = !mission.demoMode
+    ? "The guided demo runs only in demo mode."
+    : user?.role !== "commander"
+      ? "Sign in as the commander to run the guided demo (it authorizes a delivery)."
+      : undefined;
+
+  const stop = useCallback(() => {
+    runId.current += 1;
+    setRunning(false);
+    setFinished(false);
+    setMessage(undefined);
+  }, []);
+
+  const start = useCallback(() => {
+    if (unavailableReason || !user) return;
+    const id = ++runId.current;
+    const alive = () => {
+      if (runId.current !== id) throw new Cancelled();
+    };
+    const wait = async (ms: number) => {
+      await new Promise((resolve) => window.setTimeout(resolve, ms));
+      alive();
+    };
+    const waitFor = async <T,>(read: () => T | undefined, timeoutMs: number, what: string) => {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        alive();
+        const value = read();
+        if (value !== undefined) return value;
+        if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`);
+        await wait(400);
+      }
+    };
+    const show = (index: number) => {
+      alive();
+      setStep(index);
+    };
+
+    setRunning(true);
+    setFinished(false);
+    setMessage(undefined);
+
+    void (async () => {
+      try {
+        show(0);
+        await missionRef.current.resetDemo();
+        window.sessionStorage.removeItem(REVIEWED_KEY);
+        await navigate({ to: "/dashboard" });
+        await wait(5000);
+
+        show(1);
+        await navigate({ to: "/detection" });
+        await wait(1200);
+        const detected = new Promise<number>((resolve) => {
+          window.addEventListener(
+            PRESENT_DETECTED_EVENT,
+            (event) => resolve(Number((event as CustomEvent).detail?.count ?? 1)),
+            { once: true },
+          );
+          window.addEventListener(PRESENT_DETECT_FAILED_EVENT, () => resolve(0), { once: true });
+        });
+        window.dispatchEvent(new Event(PRESENT_DETECT_EVENT));
+        const found = await Promise.race([
+          detected,
+          new Promise<number>((resolve) => window.setTimeout(() => resolve(0), 90_000)),
+        ]);
+        alive();
+        if (!found)
+          throw new Error("The AI model could not find anyone in the flood video on this device.");
+        setFacts((current) => ({ ...current, people: found }));
+
+        show(2);
+        await waitFor(
+          () => (missionRef.current.verifiedRescueTargets.length >= found ? true : undefined),
+          30_000,
+          "the confirmed people",
+        );
+        await wait(2500);
+        const targets = openRescueTargets(missionRef.current.verifiedRescueTargets);
+        const kitsKg = targets.reduce(
+          (sum, t) => sum + UNIT_KG[t.assessment?.payloadKind ?? "medicine"],
+          0,
+        );
+        setFacts({ people: targets.length, kitsKg });
+
+        show(3);
+        await navigate({ to: "/alerts", search: { target: targets[0]!.id } });
+        for (const [index, target] of targets.entries()) {
+          const pace = index === 0 ? 1300 : 500;
+          const alert = await waitFor(
+            () => {
+              const match = findRescueAlert(missionRef.current.alerts, target);
+              if (match && isPersistedAlert(match)) return match;
+              void missionRef.current.hydrateRescueWorkflow().catch(() => undefined);
+              return undefined;
+            },
+            20_000,
+            `the rescue alert for ${target.id}`,
+          );
+          await wait(pace);
+          await alertService.acknowledge(alert.id);
+          await missionRef.current.hydrateRescueWorkflow();
+          await wait(pace);
+          await alertService.assign(alert.id, user.id);
+          await missionRef.current.hydrateRescueWorkflow();
+          await wait(pace);
+          await alertService.start(alert.id);
+          await missionRef.current.hydrateRescueWorkflow();
+        }
+        await wait(1500);
+
+        show(4);
+        for (const target of targets) {
+          await missionRef.current.createRescueSupplyMission(
+            target.id,
+            target.assessment?.payloadKind ?? "medicine",
+            1,
+          );
+          await wait(900);
+        }
+        await wait(2500);
+
+        show(5);
+        for (const target of targets) {
+          const latest =
+            missionRef.current.verifiedRescueTargets.find((t) => t.id === target.id) ?? target;
+          await missionRef.current.authorizeRescueDelivery(
+            target.id,
+            latest.confidence < 90
+              ? `${target.id} is visibly stranded in flood water on the drone video; confidence is low only because the footage is murky and partly hidden.`
+              : undefined,
+          );
+          await wait(1200);
+        }
+        await wait(2500);
+
+        show(6);
+        for (const target of targets) {
+          await missionRef.current.dispatchRescueDelivery(target.id);
+          await wait(400);
+        }
+        await navigate({ to: "/dashboard" });
+        await wait(6000);
+
+        show(7);
+        for (const target of targets) {
+          await missionRef.current.completeRescueDelivery(target.id);
+          await wait(1200);
+        }
+        await wait(4500);
+
+        show(8);
+        await navigate({ to: "/history" });
+        await wait(7000);
+        setFinished(true);
+      } catch (error) {
+        if (error instanceof Cancelled) return;
+        setMessage(error instanceof Error ? error.message : "The guided demo stopped.");
+      }
+    })();
+  }, [navigate, unavailableReason, user]);
+
+  // Leaving the console (logout) cancels a running demo.
+  useEffect(() => () => void (runId.current += 1), []);
+
+  return (
+    <PresenterContext.Provider value={{ running, unavailableReason, start, stop }}>
+      {children}
+      {running && (
+        <PresenterCaption
+          step={step}
+          message={message}
+          finished={finished}
+          facts={facts}
+          onClose={stop}
+          onReplay={() => start()}
+        />
+      )}
+    </PresenterContext.Provider>
+  );
+}
+
+function PresenterCaption({
+  step,
+  message,
+  finished,
+  facts,
+  onClose,
+  onReplay,
+}: {
+  step: number;
+  facts: StepFacts;
+  message: string | undefined;
+  finished: boolean;
+  onClose: () => void;
+  onReplay: () => void;
+}) {
+  const current = STEPS[step]!;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-auto fixed bottom-14 left-1/2 z-[60] w-[min(680px,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-primary/40 bg-background/95 p-4 shadow-2xl backdrop-blur-md"
+    >
+      <div className="flex items-start gap-3">
+        <div className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
+          <Presentation className="size-5" />
+        </div>
+        <div key={step} className="animate-enter min-w-0 flex-1">
+          <div className="text-[12px] font-semibold text-primary">
+            Guided demo · step {step + 1} of {STEPS.length}
+          </div>
+          <div className="font-display text-lg font-bold leading-snug">
+            {finished ? "That's the full rescue, end to end" : current.title}
+          </div>
+          <p className="text-[14px] text-muted-foreground">
+            {message ? (
+              <span className="text-destructive">{message}</span>
+            ) : finished ? (
+              "Detection, human verification, authorization, delivery and audit: all real, in under two minutes."
+            ) : (
+              current.caption(facts)
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Stop guided demo"
+          className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-elevated hover:text-foreground"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
+      <div className="mt-3 flex items-center gap-1">
+        {STEPS.map((s, i) => (
+          <span
+            key={s.title}
+            className={cn(
+              "h-1 flex-1 rounded-full transition-colors duration-500",
+              i < step || finished ? "bg-success" : i === step ? "bg-primary" : "bg-elevated",
+            )}
+          />
+        ))}
+        {(finished || message) && (
+          <button
+            type="button"
+            onClick={onReplay}
+            className="ml-3 rounded-md bg-primary px-3 py-1 text-[12px] font-semibold text-primary-foreground hover:bg-primary/90"
+          >
+            Run again
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** "Present" button for the footer and the idle dashboard. */
+export function PresentButton({ className }: { className?: string }) {
+  const { running, unavailableReason, start } = usePresenter();
+  if (unavailableReason) return null;
+  return (
+    <button
+      type="button"
+      onClick={start}
+      disabled={running}
+      title="Run the whole rescue automatically, with captions"
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50",
+        className,
+      )}
+    >
+      <Presentation className="size-3.5" /> {running ? "Presenting…" : "Present"}
+    </button>
+  );
+}

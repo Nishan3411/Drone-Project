@@ -102,6 +102,14 @@ describe("authentication and RBAC", () => {
     expect(demoAuthenticationAllowed("live")).toBe(false);
   });
 
+  it("lets demo sign-in pick a non-admin role but never admin", async () => {
+    const commander = await supertest(app).post("/api/auth/demo").send({ role: "commander" });
+    expect(commander.status).toBe(200);
+    expect(commander.body.data.user.role).toBe("commander");
+    const admin = await supertest(app).post("/api/auth/demo").send({ role: "admin" });
+    expect(admin.status).toBe(400);
+  });
+
   it("keeps recovery responses generic and live email verification protected", async () => {
     const forgot = await supertest(app)
       .post("/api/auth/password/forgot")

@@ -54,7 +54,12 @@ describe("deterministic SIH demo reset", () => {
       expect(demoStore.missions).toHaveLength(1);
       expect(demoStore.missions[0]).toMatchObject({ id: "AG-2026-042", status: "ACTIVE" });
       expect(demoStore.waypoints.map((point) => point.id)).toEqual(["HOME", "WP-01", "WP-02"]);
-      expect(demoStore.alerts).toHaveLength(0);
+      expect(demoStore.alerts.map((alert) => alert["id"])).toEqual([
+        "ALR-2041",
+        "ALR-2040",
+        "ALR-2039",
+        "ALR-2038",
+      ]);
       expect(demoStore.detections).toHaveLength(0);
       expect(demoStore.commands).toHaveLength(0);
       expect(demoStore.rescueSupplyMissions).toHaveLength(0);

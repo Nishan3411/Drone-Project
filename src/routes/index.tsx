@@ -8,19 +8,20 @@ import { AlertTimeline } from "@/components/aegis/alert-timeline";
 import { MissionControls, ConnectionStatus } from "@/components/aegis/mission-controls";
 import { BatteryPrediction } from "@/components/aegis/battery-prediction";
 import { TelemetryPanel } from "@/components/aegis/telemetry-panel";
+import { RescueFocusCard } from "@/components/aegis/rescue-focus-card";
 import { batteryIntelligence, useMission } from "@/lib/mission-store";
 import { selectPrimaryPayload } from "@/domain/mission/selectors";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Mission Dashboard — AegisDrone AI" },
+      { title: "Mission Dashboard — AeroGuard" },
       {
         name: "description",
         content:
           "Live drone telemetry, AI target intelligence, tactical map and human-in-the-loop payload authorization in one mission dashboard.",
       },
-      { property: "og:title", content: "Mission Dashboard — AegisDrone AI" },
+      { property: "og:title", content: "Mission Dashboard — AeroGuard" },
       {
         property: "og:description",
         content: "Real-time autonomous drone mission intelligence and command console.",
@@ -46,6 +47,8 @@ export function Dashboard() {
         </div>
       </div>
 
+      <RescueFocusCard />
+
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <TelemetryCard
           label="Battery"
@@ -53,13 +56,13 @@ export function Dashboard() {
           unit="%"
           tone={bi.safe ? "success" : "warning"}
           icon={<BatteryMedium className="size-4" />}
+          meter={telemetry.battery}
           sub={`Est. ${Math.floor(bi.totalMin)} min remaining`}
         />
         <TelemetryCard
           label="Altitude"
           value={telemetry.altitude.toFixed(1)}
           unit="m"
-          tone="primary"
           icon={<Mountain className="size-4" />}
           sub="AGL · corridor ceiling 120 m"
         />
@@ -76,6 +79,7 @@ export function Dashboard() {
           unit="%"
           tone={telemetry.signal > 75 ? "success" : "warning"}
           icon={<SignalHigh className="size-4" />}
+          meter={telemetry.signal}
           sub="Encrypted C2 link"
         />
         <TelemetryCard

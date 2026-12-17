@@ -140,11 +140,11 @@ function VerifyEmailPage() {
         </button>
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || remaining > 0}
           onClick={() => void resend()}
           className="mt-3 w-full text-xs text-muted-foreground underline"
         >
-          Resend code
+          {remaining > 0 ? `Resend available in ${countdown}` : "Resend verification email"}
         </button>
         <Link to="/login" className="mt-4 block text-center text-xs text-primary underline">
           Return to login

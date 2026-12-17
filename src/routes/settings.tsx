@@ -1,14 +1,22 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
 import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { useMission } from "@/lib/mission-store";
+import { useAuth } from "@/lib/auth-context";
+import { detectorModelInfo } from "@/features/rescue-detection/yolo-detector";
+import {
+  MIN_CONFIDENCE_THRESHOLD,
+  SERVER_MAX_ALTITUDE_M,
+  resetOperatorSettings,
+  updateOperatorSettings,
+  useOperatorSettings,
+} from "@/lib/operator-settings";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
     meta: [
-      { title: "System Settings — AegisDrone AI" },
+      { title: "System Settings — AeroGuard" },
       {
         name: "description",
         content: "Configure detection thresholds, autonomy limits and failsafe behaviour.",
@@ -39,70 +47,94 @@ function Row({
 }
 
 function SettingsPage() {
-  const { demoMode, setDemoMode, cloudConnected, setCloudConnected, drone, operator } =
-    useMission();
-  const [threshold, setThreshold] = useState([88]);
-  const [maxAlt, setMaxAlt] = useState([120]);
-  const [autoRth, setAutoRth] = useState(true);
-  const [requireAuth, setRequireAuth] = useState(true);
-  const [audio, setAudio] = useState(true);
+  const { demoMode, cloudConnected, setCloudConnected, drone } = useMission();
+  const { user } = useAuth();
+  const settings = useOperatorSettings();
 
   return (
     <div className="space-y-3">
-      <div>
-        <h1 className="font-display text-[28px] font-bold leading-tight">System Settings</h1>
-        <p className="text-[12px] text-muted-foreground">
-          Operational policy and failsafe configuration for {drone.id}. User administration is
-          available only at /admin.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-[28px] font-bold leading-tight">System Settings</h1>
+          <p className="text-[12px] text-muted-foreground">
+            Operational policy and failsafe configuration for {drone.id}. Changes apply immediately
+            and are saved in this browser.
+          </p>
+        </div>
+        <button
+          onClick={resetOperatorSettings}
+          className="rounded-sm border border-border px-3 py-1.5 text-[12px] font-semibold text-muted-foreground hover:border-primary/40 hover:text-primary"
+        >
+          Restore defaults
+        </button>
       </div>
 
       <div className="grid gap-3 xl:grid-cols-2">
         <Panel title="AI DETECTION" eyebrow="Inference policy" bodyClassName="px-4 py-1">
           <Row
-            label={`Confidence threshold — ${threshold[0]}%`}
-            hint="Minimum confidence before a track becomes authorization-eligible."
+            label={`Confirmation threshold — ${settings.confidenceThreshold}%`}
+            hint={`Detections below this are marked "possible" and need manual inspection. Below ${MIN_CONFIDENCE_THRESHOLD}% they are discarded.`}
           >
             <Slider
-              value={threshold}
-              onValueChange={setThreshold}
-              min={50}
+              aria-label="Confirmation threshold"
+              value={[settings.confidenceThreshold]}
+              onValueChange={([value]) =>
+                value !== undefined && updateOperatorSettings({ confidenceThreshold: value })
+              }
+              min={MIN_CONFIDENCE_THRESHOLD}
               max={99}
               step={1}
               className="w-[160px]"
             />
           </Row>
-          <Row label="Audio alerts" hint="Play a tone when a HIGH severity detection is raised.">
-            <Switch checked={audio} onCheckedChange={setAudio} />
+          <Row
+            label="Audio alerts"
+            hint="Play a tone when a HIGH or CRITICAL detection alert is raised."
+          >
+            <Switch
+              aria-label="Audio alerts"
+              checked={settings.audioAlerts}
+              onCheckedChange={(audioAlerts) => updateOperatorSettings({ audioAlerts })}
+            />
           </Row>
-          <Row label="Edge inference" hint="Run detection onboard when the cloud link degrades.">
-            <StatusBadge tone="success">ENABLED</StatusBadge>
+          <Row
+            label="Edge inference"
+            hint="Detection always runs in this browser; no cloud needed."
+          >
+            <StatusBadge tone="success">ALWAYS ON</StatusBadge>
           </Row>
         </Panel>
 
         <Panel title="FLIGHT ENVELOPE" eyebrow="Autonomy limits" bodyClassName="px-4 py-1">
           <Row
-            label={`Maximum altitude — ${maxAlt[0]} m`}
-            hint="Configured ceiling; server/device enforcement is tracked separately."
+            label={`Maximum waypoint altitude — ${settings.maxAltitude} m`}
+            hint={`Mission Planner rejects waypoints above this. The server hard limit is ${SERVER_MAX_ALTITUDE_M} m.`}
           >
             <Slider
-              value={maxAlt}
-              onValueChange={setMaxAlt}
-              min={40}
-              max={200}
+              aria-label="Maximum waypoint altitude"
+              value={[settings.maxAltitude]}
+              onValueChange={([value]) =>
+                value !== undefined && updateOperatorSettings({ maxAltitude: value })
+              }
+              min={20}
+              max={SERVER_MAX_ALTITUDE_M}
               step={5}
               className="w-[160px]"
             />
           </Row>
           <Row
-            label="Auto return-to-home"
-            hint="Trigger RTH when battery reserve drops below four minutes."
+            label="Auto return-to-home alert"
+            hint="Raise a critical alert when the battery reserve drops below four minutes."
           >
-            <Switch checked={autoRth} onCheckedChange={setAutoRth} />
+            <Switch
+              aria-label="Auto return-to-home alert"
+              checked={settings.autoReturnHome}
+              onCheckedChange={(autoReturnHome) => updateOperatorSettings({ autoReturnHome })}
+            />
           </Row>
           <Row
             label="Geofence enforcement"
-            hint="Block commands that would exit the mission corridor."
+            hint="Routes are validated against the mission geofence on the server."
           >
             <StatusBadge tone="success">STRICT</StatusBadge>
           </Row>
@@ -110,30 +142,50 @@ function SettingsPage() {
 
         <Panel title="SAFETY & AUTHORIZATION" eyebrow="Human-in-the-loop" bodyClassName="px-4 py-1">
           <Row
-            label="Require operator authorization"
-            hint="Payload release always requires explicit human confirmation."
+            label="Operator authorization"
+            hint="Payload release always needs a human confirmation, enforced by the server. It cannot be turned off."
           >
-            <Switch checked={requireAuth} onCheckedChange={setRequireAuth} />
+            <StatusBadge tone="success">ALWAYS REQUIRED</StatusBadge>
           </Row>
-          <Row label="Cloud sync" hint="Stream telemetry and detections to the ground station.">
-            <Switch checked={cloudConnected} onCheckedChange={setCloudConnected} />
+          <Row
+            label="Cloud sync"
+            hint={
+              demoMode
+                ? "Simulated link: switch off to show how the console behaves when the cloud drops."
+                : "Stream telemetry and detections to the ground station."
+            }
+          >
+            <Switch
+              aria-label="Cloud sync"
+              checked={cloudConnected}
+              onCheckedChange={setCloudConnected}
+            />
           </Row>
           <Row
             label="Runtime data mode"
-            hint="Configured by the backend environment and cannot be changed in the browser."
+            hint="Set by the server environment; it cannot be changed from the browser."
           >
-            <Switch checked={demoMode} onCheckedChange={setDemoMode} disabled />
+            <StatusBadge tone={demoMode ? "warning" : "success"}>
+              {demoMode ? "DEMO / SIMULATION" : "LIVE"}
+            </StatusBadge>
           </Row>
         </Panel>
 
         <Panel title="OPERATOR PROFILE" eyebrow="Session" bodyClassName="p-4">
-          <DataRow label="Operator" value={operator.name} tone="primary" />
-          <DataRow label="Role" value={operator.role} />
-          <DataRow label="Operator ID" value={operator.id} />
+          <DataRow label="Operator" value={user?.displayName ?? "—"} tone="primary" />
+          <DataRow label="Role" value={(user?.role ?? "—").toUpperCase()} />
+          <DataRow label="Operator ID" value={user?.id ?? "—"} />
+          <DataRow label="Email" value={user?.email ?? "—"} />
           <DataRow label="Airframe" value={drone.id} />
-          <DataRow label="Firmware" value="AEGIS-FC 4.2.1" />
-          <DataRow label="Detector model" value="aegis-yolo-v8n · int8" />
-          <DataRow label="Clearance" value="LEVEL 3 — PAYLOAD RELEASE" tone="success" />
+          <DataRow
+            label="Detector model"
+            value={`${detectorModelInfo.architecture} · ${detectorModelInfo.format} (q8)`}
+          />
+          <DataRow
+            label="Payload clearance"
+            value={user?.role === "commander" ? "AUTHORIZE & DISPATCH" : "REQUEST ONLY"}
+            tone={user?.role === "commander" ? "success" : "default"}
+          />
         </Panel>
       </div>
     </div>

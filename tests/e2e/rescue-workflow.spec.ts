@@ -65,7 +65,7 @@ test("verified target creates and completes a simulated supply mission", async (
     .first();
   await expect(rescueRow).toBeVisible();
   await rescueRow.getByRole("button", { name: "Inspect" }).click();
-  await expect(page.getByText("RESCUE-77")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("RESCUE-77")).toBeVisible();
 
   await page.getByRole("button", { name: "Acknowledge alert" }).click();
   await page.getByRole("button", { name: "Assign to me" }).click();

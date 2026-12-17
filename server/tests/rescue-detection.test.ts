@@ -76,6 +76,81 @@ describe("rescue detection", () => {
     demoStore.deliveryEvidence.length = 0;
   });
 
+  it("records a field responder reaching a confirmed person, with percent alert confidence", async () => {
+    await request(app).post("/api/rescue-detections").send(input()).expect(201);
+    const verified = await request(app)
+      .post("/api/rescue-detections/DET-TEST/verify")
+      .send({ decision: "confirmed_person", location: input().location });
+    expect(verified.status).toBe(200);
+    expect(verified.body.data.alert.confidence).toBe(96.8);
+
+    const onScene = await request(app)
+      .post("/api/rescue-detections/DET-TEST/on-scene")
+      .send({ targetLabel: "RESCUE-01", responderName: "Field Team 2" })
+      .expect(201);
+    expect(onScene.body.data.title).toBe("RESPONDER ON SCENE - RESCUE-01");
+    expect(onScene.body.data.message).toContain("Field Team 2");
+    expect(demoStore.alerts[0]?.id).toBe(onScene.body.data.id);
+    expect(demoStore.events.some((event) => event.type === "RESPONDER_ON_SCENE")).toBe(true);
+
+    await request(app)
+      .post("/api/rescue-detections/NOPE/on-scene")
+      .send({ targetLabel: "RESCUE-09" })
+      .expect(404);
+  });
+
+  it("requires written reasons for low-confidence confirmation and authorization", async () => {
+    const low = input("person", "DET-LOW");
+    low.detection.confidence = 0.42;
+    low.detection.needsReview = true;
+    await request(app).post("/api/rescue-detections").send(low).expect(201);
+
+    const refused = await request(app)
+      .post("/api/rescue-detections/DET-LOW/verify")
+      .send({ decision: "confirmed_person", location: low.location });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe("LOW_CONFIDENCE_JUSTIFICATION_REQUIRED");
+
+    await request(app)
+      .post("/api/rescue-detections/DET-LOW/verify")
+      .send({
+        decision: "confirmed_person",
+        location: low.location,
+        reason: "Clearly visible on the roof of a submerged vehicle",
+      })
+      .expect(200);
+    expect(
+      demoStore.events.some((event) => JSON.stringify(event).includes("submerged vehicle")),
+    ).toBe(true);
+
+    const planned = await request(app)
+      .post("/api/rescue-supply-missions")
+      .send({
+        missionId: "AG-2026-042",
+        detectionId: "DET-LOW",
+        targetId: "RESCUE-07",
+        payloadId: "PL-03",
+        payloadKind: "rescue_kit",
+        quantity: 1,
+        confidence: 42,
+        location: { ...low.location },
+      })
+      .expect(201);
+    const id = planned.body.data.id;
+    const blocked = await request(app).post(`/api/rescue-supply-missions/${id}/authorize`).send({});
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe("LOW_CONFIDENCE_JUSTIFICATION_REQUIRED");
+    const tooShort = await request(app)
+      .post(`/api/rescue-supply-missions/${id}/authorize`)
+      .send({ justification: "ok" });
+    expect(tooShort.status).toBe(409);
+    const authorized = await request(app)
+      .post(`/api/rescue-supply-missions/${id}/authorize`)
+      .send({ justification: "Three people stranded on a JCB in fast water" })
+      .expect(200);
+    expect(authorized.body.data.authorizationJustification).toContain("JCB");
+  });
+
   it("validates person and animal detection schemas", () => {
     expect(rescueDetectionSchema.parse(input("person")).detection.objectType).toBe("person");
     expect(rescueDetectionSchema.parse(input("dog")).detection.objectType).toBe("dog");

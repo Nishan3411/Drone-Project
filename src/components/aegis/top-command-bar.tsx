@@ -3,20 +3,29 @@ import { StatusBadge } from "./primitives";
 import { Bell, Cpu, Expand, Lock, Radio, Satellite, Signal } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { selectActiveAlertCount } from "@/domain/mission/selectors";
+import { Link } from "@tanstack/react-router";
 
 function Metric({
   icon,
   label,
   value,
   tone = "text-foreground",
+  wideOnly = false,
 }: {
   icon: React.ReactNode;
   label: string;
   value: string;
   tone?: string;
+  /** Secondary metrics only show on wide screens so the bar never wraps on projectors. */
+  wideOnly?: boolean;
 }) {
   return (
-    <div className="hidden items-center gap-2 border-l border-border px-3 first:border-0 lg:flex">
+    <div
+      className={cn(
+        "hidden shrink-0 items-center gap-2 border-l border-border px-3 first:border-0",
+        wideOnly ? "2xl:flex" : "xl:flex",
+      )}
+    >
       <span className="text-muted-foreground">{icon}</span>
       <div className="leading-tight">
         <div className="label-xs">{label}</div>
@@ -43,26 +52,25 @@ export function TopCommandBar({ onFullscreen }: { onFullscreen: () => void }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-surface px-4">
       <div className="flex min-w-0 items-center gap-3">
-        <div className="leading-tight">
+        <div className="min-w-0 leading-tight">
           <div className="label-xs">Mission</div>
-          <div className="num text-[13px] font-semibold text-foreground">
+          <div className="num truncate whitespace-nowrap text-[13px] font-semibold text-foreground">
             {mission.id}
-            <span className="ml-2 text-[11px] font-normal text-muted-foreground">
+            <span className="ml-2 hidden text-[11px] font-normal text-muted-foreground 2xl:inline">
               {drone.id} · {mission.type}
             </span>
           </div>
         </div>
         <StatusBadge
-          tone={missionState === "ACTIVE" ? "critical" : "warning"}
+          tone={missionState === "ACTIVE" ? (demoMode ? "success" : "critical") : "warning"}
           pulse={missionState === "ACTIVE"}
         >
-          {missionState === "ACTIVE" ? "Live Mission" : missionState}
+          {missionState === "ACTIVE"
+            ? demoMode
+              ? "Mission Active"
+              : "Live Mission"
+            : missionState}
         </StatusBadge>
-        {demoMode && (
-          <StatusBadge tone="warning" className="hidden sm:inline-flex">
-            Demo Mode — Simulated Data
-          </StatusBadge>
-        )}
         {!demoMode && (
           <StatusBadge
             tone={connections.drone === "CONNECTED" ? "success" : "warning"}
@@ -95,19 +103,22 @@ export function TopCommandBar({ onFullscreen }: { onFullscreen: () => void }) {
         <Metric
           icon={<Signal className="size-3.5" />}
           label="Network"
+          wideOnly
           value={`${telemetry.signal.toFixed(0)}%`}
           tone={telemetry.signal > 75 ? "text-success" : "text-warning"}
         />
         <Metric
           icon={<Radio className="size-3.5" />}
           label="Cloud"
+          wideOnly
           value={cloudConnected ? "LINKED" : "OFFLINE"}
           tone={cloudConnected ? "text-success" : "text-warning"}
         />
         <Metric icon={null} label="UTC" value={utcTime} tone="text-primary" />
 
         <div className="ml-2 flex items-center gap-1.5">
-          <button
+          <Link
+            to="/alerts"
             className="relative grid size-8 place-items-center rounded-sm border border-border text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
             aria-label={`Notifications — ${activeAlerts} active`}
           >
@@ -117,7 +128,7 @@ export function TopCommandBar({ onFullscreen }: { onFullscreen: () => void }) {
                 {activeAlerts}
               </span>
             )}
-          </button>
+          </Link>
           <button
             onClick={onFullscreen}
             className="grid size-8 place-items-center rounded-sm border border-border text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import {
+  assertAuthorizationJustified,
   assertAuthorizationValid,
   assertTransition,
   type SupplyMissionState,
@@ -482,7 +483,12 @@ export class MySqlRescueWorkflowRepository {
     id: string,
     to: SupplyMissionState,
     actorId: string,
-    options: { commandId?: string; failureReason?: string; authorizationTtlSeconds?: number } = {},
+    options: {
+      commandId?: string;
+      failureReason?: string;
+      authorizationTtlSeconds?: number;
+      justification?: string;
+    } = {},
   ) {
     const connection = await this.pool.getConnection();
     try {
@@ -501,8 +507,16 @@ export class MySqlRescueWorkflowRepository {
       if (!mission) throw new Error("SUPPLY_MISSION_NOT_FOUND");
       assertTransition(mission.status, to);
       const now = new Date();
-      if ((to === "DISPATCHED" || to === "DELIVERED") && mission.authorizationExpiresAt)
+      // Authorization gates launching the delivery; once dispatched, the flight may outlast it.
+      if (to === "DISPATCHED" && mission.authorizationExpiresAt)
         assertAuthorizationValid(mission.authorizationExpiresAt, now);
+      if (to === "AUTHORIZED") {
+        const [detections] = await connection.execute<RowDataPacket[]>(
+          "SELECT confidence FROM detections WHERE id=?",
+          [mission.detectionId],
+        );
+        assertAuthorizationJustified(Number(detections[0]?.confidence ?? 0), options.justification);
+      }
       const fields: string[] = ["status=?"];
       const values: Array<string | number | Date | null> = [to];
       if (to === "AUTHORIZED") {

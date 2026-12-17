@@ -17,6 +17,7 @@ export default defineConfig({
     url: "http://127.0.0.1:8280",
     env: {
       VITE_DATA_MODE: "simulator",
+      VITE_SKIP_LOGIN: "false",
       VITE_API_BASE_URL: "http://127.0.0.1:4200/api",
       VITE_SOCKET_URL: "http://127.0.0.1:4200",
       VITE_AI_DEBUG: "true",

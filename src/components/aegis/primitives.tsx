@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils";
+import { cn, sentenceCase } from "@/lib/utils";
 import type { ReactNode } from "react";
 
 type Tone = "primary" | "success" | "warning" | "critical" | "neutral" | "secondary";
@@ -28,7 +28,7 @@ export function StatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em]",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em]",
         toneClass[tone],
         className,
       )}
@@ -66,8 +66,8 @@ export function Panel({
         <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
           <div className="min-w-0">
             {eyebrow && <div className="label-xs">{eyebrow}</div>}
-            <h2 className="truncate font-display text-[13px] font-semibold tracking-wide text-foreground">
-              {title}
+            <h2 className="truncate font-display text-[15px] font-semibold text-foreground">
+              {typeof title === "string" ? sentenceCase(title) : title}
             </h2>
           </div>
           {action}
@@ -87,20 +87,19 @@ export function DataRow({
   value: ReactNode;
   tone?: "default" | "primary" | "success" | "warning" | "critical" | undefined;
 }) {
+  // Cyan is reserved for things you can click, so "primary" values read as plain emphasis.
   const toneText =
-    tone === "primary"
-      ? "text-primary"
-      : tone === "success"
-        ? "text-success"
-        : tone === "warning"
-          ? "text-warning"
-          : tone === "critical"
-            ? "text-destructive"
-            : "text-foreground";
+    tone === "success"
+      ? "text-success"
+      : tone === "warning"
+        ? "text-warning"
+        : tone === "critical"
+          ? "text-destructive"
+          : "text-foreground";
   return (
     <div className="flex items-baseline justify-between gap-3 border-b border-border/60 py-1.5 last:border-0">
-      <span className="text-[11px] uppercase tracking-[0.1em] text-muted-foreground">{label}</span>
-      <span className={cn("num text-[12px] font-semibold", toneText)}>{value}</span>
+      <span className="text-[12px] text-muted-foreground">{label}</span>
+      <span className={cn("num text-[13px] font-semibold", toneText)}>{value}</span>
     </div>
   );
 }

@@ -16,6 +16,9 @@ import { MissionProvider } from "@/lib/mission-store";
 import { AppSidebar } from "@/components/aegis/app-sidebar";
 import { TopCommandBar } from "@/components/aegis/top-command-bar";
 import { DemoModeBar } from "@/components/aegis/demo-mode-bar";
+import { WorkflowRail } from "@/components/aegis/workflow-rail";
+import { ConsoleWatchers } from "@/components/aegis/console-watchers";
+import { PresenterProvider } from "@/components/aegis/presenter";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 
 function NotFoundComponent() {
@@ -40,7 +43,7 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+function ErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
   console.error(error);
   const router = useRouter();
   return (
@@ -79,7 +82,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "AegisDrone AI — Mission Control" },
+      { title: "AeroGuard — Mission Control" },
       {
         name: "description",
         content:
@@ -90,12 +93,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     ],
     links: [
       { rel: "stylesheet", href: appCss },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;600&display=swap",
-      },
+      { rel: "icon", type: "image/png", href: "/favicon.png" },
     ],
   }),
   shellComponent: RootShell,
@@ -149,6 +147,15 @@ function AuthGate() {
 
 function AuthenticatedConsole() {
   const [collapsed, setCollapsed] = useState(false);
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  // Narrow screens (phones, small projectors) get the icon-only sidebar so content has room.
+  useEffect(() => {
+    const narrow = window.matchMedia("(max-width: 1023px)");
+    const apply = () => setCollapsed(narrow.matches);
+    apply();
+    narrow.addEventListener("change", apply);
+    return () => narrow.removeEventListener("change", apply);
+  }, []);
 
   const toggleFullscreen = () => {
     if (typeof document === "undefined") return;
@@ -156,19 +163,31 @@ function AuthenticatedConsole() {
     else void document.documentElement.requestFullscreen?.();
   };
 
+  // The field responder view is a phone screen: no sidebar or console chrome.
+  if (pathname === "/responder")
+    return (
+      <MissionProvider>
+        <Outlet />
+      </MissionProvider>
+    );
+
   return (
     <MissionProvider>
-      <div className="flex h-screen w-full overflow-hidden bg-background">
-        <AppSidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <TopCommandBar onFullscreen={toggleFullscreen} />
-          <main className="min-h-0 flex-1 overflow-y-auto p-4">
-            {/* Required: nested routes render here. */}
-            <Outlet />
-          </main>
-          <DemoModeBar />
+      <PresenterProvider>
+        <div className="flex h-screen w-full overflow-hidden bg-background">
+          <AppSidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <TopCommandBar onFullscreen={toggleFullscreen} />
+            <WorkflowRail />
+            <ConsoleWatchers />
+            <main className="min-h-0 flex-1 overflow-y-auto p-4">
+              {/* Required: nested routes render here. */}
+              <Outlet />
+            </main>
+            <DemoModeBar />
+          </div>
         </div>
-      </div>
+      </PresenterProvider>
     </MissionProvider>
   );
 }

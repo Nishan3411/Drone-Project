@@ -21,13 +21,13 @@ import { useMission } from "@/lib/mission-store";
 export const Route = createFileRoute("/analytics")({
   head: () => ({
     meta: [
-      { title: "Analytics — AegisDrone AI" },
+      { title: "Analytics — AeroGuard" },
       {
         name: "description",
         content:
           "Operational analytics for autonomous drone fleets: success rate, AI confidence trend, detection mix, battery curves and response times.",
       },
-      { property: "og:title", content: "Analytics — AegisDrone AI" },
+      { property: "og:title", content: "Analytics — AeroGuard" },
       {
         property: "og:description",
         content: "Fleet performance and AI accuracy analytics for drone mission operations.",

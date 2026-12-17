@@ -60,6 +60,10 @@ For restart-safe live persistence, start MySQL, run `npm run db:migrate` and `np
 
 ## Authentication and live safety
 
+### Email Delivery Configuration
+
+Arbitrary-recipient verification can use Gmail SMTP with `EMAIL_PROVIDER=gmail`, `smtp.gmail.com`, port `465`, TLS enabled, a sender Gmail address, a Google App Password, and a matching `SMTP_FROM`. Never use the normal Gmail account password. Resend remains available with `EMAIL_PROVIDER=resend`, an API key, and a sender on a verified domain. Automated tests use `EMAIL_PROVIDER=test` and never send external messages. Exact variables and the manual inbox test are documented in `docs/AUTHENTICATION.md`.
+
 - Every application API and Socket.IO connection requires a signed, expiring access token. Health
   probes remain public. Logout revokes the server session and disconnects the authenticated UI/socket.
 - Passwords are bcrypt hashes. Login errors are deliberately generic, login attempts are rate-limited,
@@ -129,6 +133,7 @@ retrieved the same delivered supply-mission ID, target, mission events, and audi
 This verifies software/database persistence only; it does not verify real drone hardware or physical
 payload delivery. The successful test confirms that
 the migrate → seed → create workflow → backend restart → re-query procedure succeeds.
+
 # Phase 3: persisted live alert lifecycle
 
 Verified rescue detections now create authoritative alerts with the lifecycle `CREATED → ACKNOWLEDGED → ASSIGNED → IN_PROGRESS → RESOLVED`. Commander-only escalation and cancellation branches are also supported. Live-mode creation and each transition persist the alert, mission event, and audit record in one MySQL transaction; transitions lock the alert row to prevent duplicate concurrent updates.
@@ -136,6 +141,7 @@ Verified rescue detections now create authoritative alerts with the lifecycle `C
 Operators can acknowledge, start, and resolve alerts assigned to them. Commanders can acknowledge, assign active verified mission members, start/resolve with override authority, escalate, or cancel. Observers and administrators have read-only access; the administrator dashboard receives lifecycle updates through Socket.IO.
 
 Run `npm run db:migrate` before starting a live backend. Verification commands are `npm test`, `npm run test:mysql`, `npm run test:e2e`, `npm run typecheck`, `npm run typecheck:server`, and `npm run build`.
+
 # Phase 4: live mission management and waypoint persistence
 
 Verified in-progress alerts can now create traceable response missions. Missions use the server-owned lifecycle `DRAFT → PENDING → AUTHORIZED → DISPATCHED → IN_PROGRESS → COMPLETED`, with terminal `FAILED` and `CANCELLED` branches. Physical dispatch remains blocked with `DRONE_NOT_CONNECTED` until a real drone provider is installed.

@@ -3,13 +3,14 @@ import { cn } from "@/lib/utils";
 import { FlaskConical, Radio, RotateCcw } from "lucide-react";
 import { formatDuration } from "@/lib/mission-store";
 import { useAuth } from "@/lib/auth-context";
+import { PresentButton } from "./presenter";
 
 export function DemoModeBar() {
   const { demoMode, resetDemo, missionState, telemetry, progress } = useMission();
   const { user } = useAuth();
 
   return (
-    <footer className="flex h-9 shrink-0 items-center gap-4 border-t border-border bg-surface px-4 text-[11px]">
+    <footer className="flex h-9 shrink-0 items-center gap-4 whitespace-nowrap border-t border-border bg-surface px-4 text-[11px]">
       <button
         disabled
         className={cn(
@@ -32,7 +33,8 @@ export function DemoModeBar() {
           <RotateCcw className="size-3" /> Reset scenario
         </button>
       )}
-      <span className="hidden text-muted-foreground sm:inline">
+      {demoMode && <PresentButton />}
+      <span className="hidden truncate text-muted-foreground 2xl:inline">
         {demoMode
           ? "SIMULATION — not live drone data"
           : "LIVE TELEMETRY UNAVAILABLE — awaiting authenticated device link"}
@@ -46,7 +48,7 @@ export function DemoModeBar() {
         <span className="num text-muted-foreground">
           Mission progress <span className="text-primary">{(progress * 100).toFixed(0)}%</span>
         </span>
-        <div className="hidden h-1 w-32 overflow-hidden rounded-full bg-elevated md:block">
+        <div className="hidden h-1 w-32 overflow-hidden rounded-full bg-elevated xl:block">
           <div
             className="h-full bg-primary transition-all duration-1000"
             style={{ width: `${progress * 100}%` }}

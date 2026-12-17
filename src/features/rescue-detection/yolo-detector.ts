@@ -1,10 +1,14 @@
 import { rescueDetectionConfig } from "./config";
+import { readOperatorSettings } from "@/lib/operator-settings";
 import {
   COCO_RESCUE_CLASS_IDS,
   RESCUE_OBJECT_CLASSES,
   resolveRescueClass,
 } from "@/shared/rescue-classes";
 import type { RawModelDetection } from "./types";
+// Bundled locally so AI detection works with no internet (e.g. venue Wi-Fi outages).
+import ortWasmMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
+import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
 
 interface TensorLike {
   tolist(): number[][][];
@@ -24,19 +28,24 @@ type TransformersModule = {
   AutoModel: { from_pretrained: (id: string, options?: unknown) => Promise<YoloModel> };
   AutoProcessor: { from_pretrained: (id: string) => Promise<YoloProcessor> };
   RawImage: { fromCanvas: (canvas: HTMLCanvasElement) => unknown };
+  env: {
+    allowLocalModels: boolean;
+    localModelPath: string;
+    backends: { onnx: { wasm?: { wasmPaths?: unknown } } };
+  };
 };
 
 export const detectorModelInfo = {
   architecture: "YOLOv10n",
   modelId: rescueDetectionConfig.modelId,
   format: "ONNX",
-  runtime: "Locally bundled Transformers.js 3.8.1 / ONNX Runtime Web",
+  runtime: "Locally bundled Transformers.js 4 / ONNX Runtime Web",
   dataset: "COCO (80 classes)",
   weightsSource: "Hugging Face onnx-community/yolov10n",
   version: "onnx-community/yolov10n@main (q8)",
   classCount: 80,
   inputResolution: "processor-defined dynamic resize",
-  offline: false,
+  offline: true,
 } as const;
 let runtime: Promise<{
   model: YoloModel;
@@ -49,6 +58,12 @@ async function loadRuntime() {
     runtime = (async () => {
       const transformers =
         (await import("@huggingface/transformers")) as unknown as TransformersModule;
+      // Serve model weights from /public/models and the ONNX runtime from our own bundle,
+      // falling back to the Hugging Face hub only if a local file is missing.
+      transformers.env.allowLocalModels = true;
+      transformers.env.localModelPath = `${import.meta.env.BASE_URL}models/`;
+      const wasm = transformers.env.backends.onnx.wasm;
+      if (wasm) wasm.wasmPaths = { mjs: ortWasmMjsUrl, wasm: ortWasmUrl };
       const [model, processor] = await Promise.all([
         transformers.AutoModel.from_pretrained(rescueDetectionConfig.modelId, { dtype: "q8" }),
         transformers.AutoProcessor.from_pretrained(rescueDetectionConfig.modelId),
@@ -95,6 +110,8 @@ export function parseYoloPredictions(
   scaleX = 1,
   scaleY = 1,
 ): RawModelDetection[] {
+  // Operator-tunable in Settings; falls back to the configured default.
+  const confirmThreshold = readOperatorSettings().confidenceThreshold / 100;
   const candidates = predictions
     .map((prediction) => {
       const [xmin = 0, ymin = 0, xmax = 0, ymax = 0, score = 0, rawClassId = -1] = prediction;
@@ -106,7 +123,7 @@ export function parseYoloPredictions(
         classId,
         className,
         confidence: score,
-        needsReview: score < rescueDetectionConfig.confidenceThreshold,
+        needsReview: score < confirmThreshold,
         bbox: {
           x: Math.max(0, xmin * scaleX),
           y: Math.max(0, ymin * scaleY),

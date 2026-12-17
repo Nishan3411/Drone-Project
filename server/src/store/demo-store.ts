@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { hashSync } from "bcryptjs";
 
+const DEMO_EPOCH = Date.now(); // fixed per process so every reset is byte-identical
+
 export type Role = "unassigned" | "observer" | "operator" | "commander" | "admin";
 export interface DemoUser {
   id: string;
@@ -112,7 +114,7 @@ export const demoStore = {
   ],
   missions: [initialMission()],
   waypoints: initialWaypoints(),
-  alerts: [] as Record<string, unknown>[],
+  alerts: initialAlerts(),
   detections: [] as Record<string, unknown>[],
   commands: [] as Record<string, unknown>[],
   events: [] as Record<string, unknown>[],
@@ -122,10 +124,68 @@ export const demoStore = {
   auditEvents: [] as Record<string, unknown>[],
 };
 
+/** Seeded so the Alert Center tells a story from the first click (times are relative to now). */
+function initialAlerts(): Record<string, unknown>[] {
+  const ago = (minutes: number) => new Date(DEMO_EPOCH - minutes * 60_000).toISOString();
+  const base = { missionId: "AG-2026-042", createdBy: "SYSTEM", createdByRole: "system" };
+  return [
+    {
+      ...base,
+      id: "ALR-2041",
+      severity: "HIGH",
+      category: "Detection",
+      title: "POSSIBLE PERSON DETECTED",
+      message: "AI flagged a possible person (94.8%). Operator verification required.",
+      latitude: 23.0225,
+      longitude: 72.5714,
+      confidence: 94.8,
+      activity: "Stationary",
+      status: "CREATED",
+      createdAt: ago(2),
+    },
+    {
+      ...base,
+      id: "ALR-2040",
+      severity: "WARNING",
+      category: "Navigation",
+      title: "GEOFENCE WARNING",
+      message: "Drone approaching Zone B boundary (68 m).",
+      latitude: 23.0212,
+      longitude: 72.5698,
+      status: "CREATED",
+      createdAt: ago(3),
+    },
+    {
+      ...base,
+      id: "ALR-2039",
+      severity: "INFO",
+      category: "Payload",
+      title: "PAYLOAD READY",
+      message: "Medical Kit #01 armed and verified.",
+      latitude: 23.0196,
+      longitude: 72.5671,
+      status: "RESOLVED",
+      createdAt: ago(5),
+    },
+    {
+      ...base,
+      id: "ALR-2038",
+      severity: "INFO",
+      category: "System",
+      title: "MISSION STARTED",
+      message: "Autonomous flight initiated in AUTO mode.",
+      latitude: 23.0148,
+      longitude: 72.5602,
+      status: "RESOLVED",
+      createdAt: ago(9),
+    },
+  ];
+}
+
 export function resetDemoStore() {
   demoStore.missions = [initialMission()];
   demoStore.waypoints = initialWaypoints();
-  demoStore.alerts.length = 0;
+  demoStore.alerts.splice(0, demoStore.alerts.length, ...initialAlerts());
   demoStore.detections.length = 0;
   demoStore.commands.length = 0;
   demoStore.events.length = 0;

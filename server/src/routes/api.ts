@@ -17,9 +17,12 @@ import {
   revokeAccessToken,
 } from "../services/auth-session";
 import {
+  assertAuthorizationJustified,
   assertAuthorizationValid,
   assertTransition,
   calculatePayloadWeight,
+  hasJustification,
+  MIN_JUSTIFICATION_LENGTH,
   payloadCatalog,
   SupplyWorkflowError,
   type SupplyMissionState,
@@ -50,7 +53,7 @@ const missionWaypointSchema = z.object({
 
 export const apiRouter = Router();
 
-apiRouter.post("/auth/demo", (_req, res) => {
+apiRouter.post("/auth/demo", (req, res) => {
   if (!demoAuthenticationAllowed(env.DATA_MODE))
     return res.status(403).json({
       error: {
@@ -58,7 +61,12 @@ apiRouter.post("/auth/demo", (_req, res) => {
         message: "Demo authentication is disabled in live mode",
       },
     });
-  const user = demoStore.users[0]!;
+  // Demo mode only: optionally sign in as a specific demo role (defaults to the first demo user).
+  const { role } = z
+    .object({ role: z.enum(["observer", "operator", "commander"]).optional() })
+    .parse(req.body ?? {});
+  const user =
+    (role && demoStore.users.find((candidate) => candidate.role === role)) || demoStore.users[0]!;
   void issueAccessToken(user).then((token) => {
     const { passwordHash: _passwordHash, ...safeUser } = user;
     demoStore.auditEvents.unshift({
@@ -156,7 +164,6 @@ apiRouter.post("/auth/register", async (req, res) => {
     passwordHash: await hash(input.password, 12),
     createdBy: "",
   });
-  if (!user) throw new Error("USER_CREATE_FAILED");
   const delivery = await issueChallenge(user, "EMAIL_VERIFICATION");
   await repositories.auth.audit({
     userId: user.id,
@@ -227,7 +234,11 @@ apiRouter.post("/auth/register/verify", async (req, res) => {
     return res
       .status(409)
       .json({ error: { code: "ALREADY_VERIFIED", message: "Email is already verified." } });
-  const verification = user ? await verifyEmailChallenge(user.id, input.code) : "INVALID";
+  if (!user)
+    return res.status(400).json({
+      error: { code: "INVALID_CODE", message: "Invalid verification code." },
+    });
+  const verification = await verifyEmailChallenge(user.id, input.code);
   if (verification !== "VERIFIED") {
     if (user)
       await repositories.auth.audit({
@@ -1225,15 +1236,24 @@ apiRouter.post(
       return res.status(404).json({
         error: { code: "DETECTION_NOT_FOUND", message: "Detection not found" },
       });
-    if (
-      decision === "confirmed_person" &&
-      (detection.class !== "person" || Boolean(detection.needsReview))
-    )
+    if (decision === "confirmed_person" && detection.class !== "person")
       return res.status(409).json({
         error: {
           code: "DETECTION_NOT_CONFIRMABLE",
-          message:
-            "Only a person detection above the configured confidence threshold can be confirmed.",
+          message: "Only a person detection can be confirmed as a person.",
+        },
+      });
+    // Low-confidence people (murky flood video, partly submerged) can still be confirmed by an
+    // operator who has looked, but only with a written reason that is kept in the audit log.
+    if (
+      decision === "confirmed_person" &&
+      Boolean(detection.needsReview) &&
+      !hasJustification(reason)
+    )
+      return res.status(409).json({
+        error: {
+          code: "LOW_CONFIDENCE_JUSTIFICATION_REQUIRED",
+          message: `This detection is below the confidence threshold. Describe what you saw (at least ${MIN_JUSTIFICATION_LENGTH} characters) to confirm it.`,
         },
       });
     const decidedAt = new Date().toISOString();
@@ -1279,14 +1299,14 @@ apiRouter.post(
     appendEvent(
       missionId,
       "RESCUE_DETECTION_OPERATOR_DECISION",
-      { detectionId: detection.id, decision },
+      { detectionId: detection.id, decision, ...(reason ? { reason } : {}) },
       req.actor!.id,
     );
     if (env.DATA_MODE === "live")
       await repositories.missions.appendEvent(
         missionId,
         "RESCUE_DETECTION_OPERATOR_DECISION",
-        { detectionId: detection.id, decision },
+        { detectionId: detection.id, decision, ...(reason ? { reason } : {}) },
         req.actor!.id,
       );
     if (env.DATA_MODE === "live")
@@ -1321,7 +1341,8 @@ apiRouter.post(
         createdBy: req.actor!.id,
         createdByRole: req.actor!.role,
         createdAt: new Date().toISOString(),
-        confidence: detection.confidence,
+        // Alerts report confidence as a percentage, like every other alert source.
+        confidence: Math.round(Number(detection.confidence) * 1000) / 10,
         activity: detection.activity,
       };
       demoStore.alerts.unshift(alert);
@@ -1337,6 +1358,59 @@ apiRouter.post(
       io?.to("admin").emit("ALERT_CREATED", { alertId: alert.id, missionId, status: "CREATED" });
     }
     res.json({ data: { detection, alert } });
+  },
+);
+
+// A ground responder reports reaching a confirmed person. Recorded in the mission log and raised
+// as an alert so the control room sees it on its own screens.
+apiRouter.post(
+  "/rescue-detections/:id/on-scene",
+  requireRole("operator", "commander"),
+  async (req, res) => {
+    const { targetLabel, responderName } = z
+      .object({
+        targetLabel: z.string().min(1).max(64),
+        responderName: z.string().min(1).max(80).optional(),
+      })
+      .parse(req.body ?? {});
+    const detection =
+      env.DATA_MODE === "live"
+        ? await repositories.rescueWorkflow.getDetection(String(req.params.id))
+        : demoStore.detections.find((item) => item.id === req.params.id);
+    if (!detection)
+      return res.status(404).json({
+        error: { code: "DETECTION_NOT_FOUND", message: "Detection not found" },
+      });
+    const missionId = String(detection.missionId);
+    const alert = {
+      id: randomUUID(),
+      missionId,
+      severity: "INFO",
+      category: "System",
+      title: `RESPONDER ON SCENE - ${targetLabel}`,
+      message: `${responderName ?? req.actor!.id} reports reaching the person.`,
+      latitude: detection.lat,
+      longitude: detection.lng,
+      status: "CREATED",
+      createdBy: req.actor!.id,
+      createdByRole: req.actor!.role,
+      createdAt: new Date().toISOString(),
+    };
+    demoStore.alerts.unshift(alert);
+    if (env.DATA_MODE === "live") await repositories.rescueWorkflow.saveAlert(alert);
+    appendEvent(
+      missionId,
+      "RESPONDER_ON_SCENE",
+      { detectionId: String(detection.id), targetLabel },
+      req.actor!.id,
+    );
+    const io = req.app.get("io") as Server | undefined;
+    io?.to(`mission:${missionId}`).emit("ALERT_CREATED", {
+      alertId: alert.id,
+      missionId,
+      status: "CREATED",
+    });
+    return res.status(201).json({ data: alert });
   },
 );
 
@@ -1503,7 +1577,11 @@ async function transitionSupplyMission(req: Request, res: Response, to: SupplyMi
   const actorId = req.actor!.id;
   const id = String(req.params.id);
   const options = z
-    .object({ commandId: z.string().optional(), failureReason: z.string().max(500).optional() })
+    .object({
+      commandId: z.string().optional(),
+      failureReason: z.string().max(500).optional(),
+      justification: z.string().max(500).optional(),
+    })
     .parse(req.body ?? {});
   let result: Record<string, unknown>;
   try {
@@ -1511,6 +1589,7 @@ async function transitionSupplyMission(req: Request, res: Response, to: SupplyMi
       result = await repositories.rescueWorkflow.transitionSupplyMission(id, to, actorId, {
         ...(options.commandId ? { commandId: options.commandId } : {}),
         ...(options.failureReason ? { failureReason: options.failureReason } : {}),
+        ...(options.justification ? { justification: options.justification } : {}),
         authorizationTtlSeconds: env.SUPPLY_AUTHORIZATION_TTL_SECONDS,
       });
     } else {
@@ -1523,9 +1602,18 @@ async function transitionSupplyMission(req: Request, res: Response, to: SupplyMi
       const now = new Date();
       if ((to === "DISPATCHED" || to === "DELIVERED") && mission.authorizationExpiresAt)
         assertAuthorizationValid(String(mission.authorizationExpiresAt), now);
+      if (to === "AUTHORIZED") {
+        const detection = demoStore.detections.find((item) => item.id === mission.detectionId);
+        const confidencePercent =
+          mission.confidence != null
+            ? Number(mission.confidence)
+            : Number(detection?.confidence ?? 0) * 100;
+        assertAuthorizationJustified(confidencePercent, options.justification);
+      }
       Object.assign(mission, { status: to });
       if (to === "AUTHORIZED")
         Object.assign(mission, {
+          ...(options.justification ? { authorizationJustification: options.justification } : {}),
           authorizedBy: actorId,
           authorizedAt: now.toISOString(),
           authorizationExpiresAt: new Date(
@@ -1704,13 +1792,6 @@ apiRouter.post("/admin/users", requireRole("admin"), async (req, res) => {
     return res
       .status(409)
       .json({ error: { code: "LIVE_ONLY", message: "Real users require LIVE mode" } });
-  if (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL)
-    return res.status(503).json({
-      error: {
-        code: "EMAIL_NOT_CONFIGURED",
-        message: "Email verification is temporarily unavailable. Please contact the administrator.",
-      },
-    });
   const input = z
     .object({
       name: z.string().trim().min(2).max(120),
@@ -1747,22 +1828,26 @@ apiRouter.post("/admin/users", requireRole("admin"), async (req, res) => {
     name: user.displayName,
     status: user.status,
   });
+  let delivery: Awaited<ReturnType<typeof issueChallenge>>;
   try {
-    await issueChallenge(user, "EMAIL_VERIFICATION");
+    delivery = await issueChallenge(user, "EMAIL_VERIFICATION");
     await repositories.auth.audit({
       userId: req.actor!.id,
       role: "admin",
-      action: "OTP_SENT",
+      action: "VERIFICATION_EMAIL_SENT",
       result: "SUCCESS",
-      metadata: { targetUserId: user.id },
+      metadata: { targetUserId: user.id, provider: delivery.provider },
     });
-  } catch {
+  } catch (error) {
     await repositories.auth.audit({
       userId: req.actor!.id,
       role: "admin",
-      action: "OTP_SEND_FAILED",
+      action: "VERIFICATION_EMAIL_SEND_FAILED",
       result: "FAILED",
-      metadata: { targetUserId: user.id },
+      metadata: {
+        targetUserId: user.id,
+        errorCode: (error as { code?: string }).code ?? "EMAIL_DELIVERY_FAILED",
+      },
     });
     return res.status(202).json({
       data: {
@@ -1774,9 +1859,9 @@ apiRouter.post("/admin/users", requireRole("admin"), async (req, res) => {
         emailSent: false,
       },
       error: {
-        code: "OTP_SEND_FAILED",
+        code: "EMAIL_SEND_FAILED",
         message:
-          "User created, but verification email delivery failed. Use Resend Verification Email.",
+          "User created, but the verification email could not be sent. Please retry sending the verification email.",
       },
     });
   }
@@ -1788,6 +1873,7 @@ apiRouter.post("/admin/users", requireRole("admin"), async (req, res) => {
       role: "unassigned",
       status: "PENDING_EMAIL_VERIFICATION",
       emailSent: true,
+      ...(delivery.previewUrl ? { verificationPreviewUrl: delivery.previewUrl } : {}),
     },
   });
 });
@@ -1855,22 +1941,30 @@ apiRouter.post("/admin/users/:id/resend-verification", requireRole("admin"), asy
       .status(409)
       .json({ error: { code: "ALREADY_VERIFIED", message: "Email is already verified." } });
   try {
-    await issueChallenge(user, "EMAIL_VERIFICATION");
+    const delivery = await issueChallenge(user, "EMAIL_VERIFICATION");
     await repositories.auth.audit({
       userId: req.actor!.id,
       role: "admin",
-      action: "OTP_RESENT",
+      action: "VERIFICATION_EMAIL_RESENT",
       result: "SUCCESS",
       metadata: { targetUserId: user.id },
     });
-    res.status(202).json({ data: { message: "Verification email sent." } });
+    res.status(202).json({
+      data: {
+        message: "Verification email sent.",
+        ...(delivery.previewUrl ? { verificationPreviewUrl: delivery.previewUrl } : {}),
+      },
+    });
   } catch (error) {
     await repositories.auth.audit({
       userId: req.actor!.id,
       role: "admin",
-      action: "OTP_SEND_FAILED",
+      action: "VERIFICATION_EMAIL_SEND_FAILED",
       result: "FAILED",
-      metadata: { targetUserId: user.id },
+      metadata: {
+        targetUserId: user.id,
+        errorCode: (error as { code?: string }).code ?? "EMAIL_DELIVERY_FAILED",
+      },
     });
     const deliveryError = error as { code?: string; message?: string };
     res.status(503).json({

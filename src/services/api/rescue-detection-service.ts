@@ -20,4 +20,11 @@ export const rescueDetectionService = {
       { method: "POST", body: JSON.stringify({ decision, location, reason }) },
     );
   },
+  /** A field responder reports reaching the confirmed person. */
+  reportOnScene(detectionId: string, targetLabel: string, responderName?: string) {
+    return apiRequest<{ data: unknown }>(
+      `/rescue-detections/${encodeURIComponent(detectionId)}/on-scene`,
+      { method: "POST", body: JSON.stringify({ targetLabel, responderName }) },
+    );
+  },
 };

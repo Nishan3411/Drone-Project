@@ -18,7 +18,28 @@ export const authToken = {
   clear: () => window.sessionStorage.removeItem(TOKEN_KEY),
 };
 
-export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+export const SESSION_EXPIRED_EVENT = "aegis:session-expired";
+
+type Reauthenticator = () => Promise<boolean>;
+let reauthenticator: Reauthenticator | null = null;
+let reauthInFlight: Promise<boolean> | null = null;
+
+/** Registers a silent re-sign-in used when the server rejects an expired/unknown session. */
+export function setReauthenticator(fn: Reauthenticator | null) {
+  reauthenticator = fn;
+}
+
+function reauthenticateOnce() {
+  // Many requests can fail together (e.g. after an API restart); share one re-sign-in.
+  reauthInFlight ??= (reauthenticator ? reauthenticator() : Promise.resolve(false))
+    .catch(() => false)
+    .finally(() => {
+      reauthInFlight = null;
+    });
+  return reauthInFlight;
+}
+
+export async function apiRequest<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
   const headers = new Headers(init?.headers);
   const token = authToken.get();
   if (token) headers.set("authorization", `Bearer ${token}`);
@@ -28,6 +49,11 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
     ...init,
     headers,
   });
+  if (response.status === 401 && !path.startsWith("/auth/") && token) {
+    if (!retried && (await reauthenticateOnce())) return apiRequest<T>(path, init, true);
+    authToken.clear();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
   if (!response.ok) {
     let details: unknown;
     try {
@@ -46,4 +72,23 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+/** Downloads an authenticated file (e.g. a CSV report); a plain link would not send the token. */
+export async function apiDownload(path: string, filename: string, retried = false): Promise<void> {
+  const token = authToken.get();
+  const response = await fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+  if (response.status === 401 && !retried && token && (await reauthenticateOnce()))
+    return apiDownload(path, filename, true);
+  if (!response.ok) throw new ApiError(`Download failed (${response.status})`, response.status);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }

@@ -1,8 +1,44 @@
+import { useEffect, useRef } from "react";
+import { Link } from "@tanstack/react-router";
 import { useMission } from "@/lib/mission-store";
 import { cn } from "@/lib/utils";
-import { Camera, Circle, Crosshair, Maximize2, Video } from "lucide-react";
+import { Camera, Circle, Crosshair, Maximize2, ScanSearch, Video } from "lucide-react";
 import type { Detection } from "@/lib/mission-types";
 import { DataState } from "@/components/shared/data-state";
+
+/** The part of the bundled IAF flood clip that shows people stranded in the river. */
+const DEMO_CLIP = { url: "/samples/flood-rescue.webm", start: 12, end: 43 };
+
+/** Loops the demo flood footage as the drone camera picture (muted, no controls). */
+function DemoFootage() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const loop = () => {
+      if (video.currentTime < DEMO_CLIP.start || video.currentTime >= DEMO_CLIP.end)
+        video.currentTime = DEMO_CLIP.start;
+    };
+    video.addEventListener("timeupdate", loop);
+    video.addEventListener("loadedmetadata", loop);
+    return () => {
+      video.removeEventListener("timeupdate", loop);
+      video.removeEventListener("loadedmetadata", loop);
+    };
+  }, []);
+  return (
+    <video
+      ref={videoRef}
+      src={DEMO_CLIP.url}
+      autoPlay
+      muted
+      loop
+      playsInline
+      aria-label="Recorded flood footage used as the demo drone camera"
+      className="absolute inset-0 size-full object-cover"
+    />
+  );
+}
 
 function BoundingBox({
   d,
@@ -44,6 +80,11 @@ function BoundingBox({
 }
 
 export function LiveDroneFeed({ className }: { className?: string }) {
+  const feedRef = useRef<HTMLDivElement>(null);
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void feedRef.current?.requestFullscreen?.();
+  };
   const {
     detections,
     selectedTargetId,
@@ -52,6 +93,8 @@ export function LiveDroneFeed({ className }: { className?: string }) {
     utcTime,
     missionState,
     connections,
+    demoMode,
+    verifiedRescueTargets,
   } = useMission();
 
   if (connections.camera !== "CONNECTED") {
@@ -65,11 +108,21 @@ export function LiveDroneFeed({ className }: { className?: string }) {
   }
 
   return (
-    <div className={cn("panel relative overflow-hidden", className)}>
-      {/* simulated aerial scene */}
+    <div ref={feedRef} className={cn("panel relative overflow-hidden", className)}>
+      {/* simulated aerial scene (shown when no footage is playing) */}
       <div className="absolute inset-0 bg-[radial-gradient(120%_90%_at_20%_10%,color-mix(in_oklab,var(--secondary)_16%,transparent),transparent_60%),radial-gradient(100%_80%_at_80%_90%,color-mix(in_oklab,var(--success)_10%,transparent),transparent_60%)] bg-surface" />
-      <div className="tech-grid absolute inset-0 opacity-40" />
-      <svg className="absolute inset-0 size-full opacity-45" viewBox="0 0 100 60" aria-hidden>
+      {demoMode && <DemoFootage />}
+      {demoMode && (
+        <span className="absolute bottom-12 right-3 z-[1] rounded-sm bg-background/70 px-1.5 py-0.5 text-[9px] text-muted-foreground">
+          Footage: Indian Air Force / Govt. of India (GODL-India)
+        </span>
+      )}
+      <div className={cn("tech-grid absolute inset-0", demoMode ? "opacity-15" : "opacity-40")} />
+      <svg
+        className={cn("absolute inset-0 size-full opacity-45", demoMode && "hidden")}
+        viewBox="0 0 100 60"
+        aria-hidden
+      >
         <path
           d="M-5 42 L40 20 L58 26 L105 8"
           stroke="var(--muted-foreground)"
@@ -99,7 +152,7 @@ export function LiveDroneFeed({ className }: { className?: string }) {
             REC
           </span>
           <span className="num rounded-sm border border-border bg-background/70 px-2 py-0.5 text-[10px] font-semibold text-primary">
-            LIVE · 30 FPS · 1920×1080
+            {demoMode ? "DEMO · RECORDED FLOOD FOOTAGE" : "LIVE · 30 FPS · 1920×1080"}
           </span>
           <span className="num rounded-sm border border-border bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground">
             CAM: EO/IR WIDE
@@ -110,6 +163,7 @@ export function LiveDroneFeed({ className }: { className?: string }) {
             {utcTime} UTC
           </span>
           <button
+            onClick={toggleFullscreen}
             className="grid size-7 place-items-center rounded-sm border border-border bg-background/70 text-muted-foreground hover:text-primary"
             aria-label="Expand feed"
           >
@@ -124,8 +178,8 @@ export function LiveDroneFeed({ className }: { className?: string }) {
       </div>
       <div className="pointer-events-none absolute inset-6 border border-primary/10" />
 
-      {/* detections */}
-      <div className="absolute inset-0">
+      {/* detections (simulated tracks; the demo footage is analysed on Rescue Detection) */}
+      <div className={cn("absolute inset-0", demoMode && "hidden")}>
         {detections.map((d) => (
           <BoundingBox
             key={d.id}
@@ -160,10 +214,22 @@ export function LiveDroneFeed({ className }: { className?: string }) {
           <span className="inline-flex items-center gap-1 text-primary">
             <Video className="size-3.5" /> EDGE AI ACTIVE
           </span>
-          <span className="inline-flex items-center gap-1 text-muted-foreground">
-            <Camera className="size-3.5" /> {detections.filter((d) => d.status !== "LOST").length}{" "}
-            TRACKS
-          </span>
+          {demoMode ? (
+            <Link
+              to="/detection"
+              className="inline-flex items-center gap-1 rounded-sm bg-primary px-2 py-0.5 font-semibold text-primary-foreground hover:bg-primary/90"
+            >
+              <ScanSearch className="size-3.5" /> Analyse with AI
+            </Link>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-muted-foreground">
+              <Camera className="size-3.5" /> {detections.filter((d) => d.status !== "LOST").length}{" "}
+              TRACKS
+            </span>
+          )}
+          {demoMode && verifiedRescueTargets.length > 0 && (
+            <span className="text-destructive">{verifiedRescueTargets.length} CONFIRMED</span>
+          )}
         </div>
       </div>
     </div>

@@ -11,7 +11,7 @@ export default defineConfig(({ command }) => ({
     tanstackStart({ server: { entry: "server" } }),
     viteReact(),
     tailwindcss(),
-    ...(command === "build" ? [nitro({ preset: "cloudflare-module" })] : []),
+    ...(command === "build" ? [nitro()] : []),
   ],
   resolve: {
     dedupe: ["react", "react-dom", "@tanstack/react-router", "@tanstack/react-start"],

@@ -2,11 +2,14 @@ import { createHmac, randomUUID } from "node:crypto";
 import { hash } from "bcryptjs";
 import type { RowDataPacket } from "mysql2/promise";
 import { afterAll, describe, expect, it } from "vitest";
+import request from "supertest";
+import { createApp } from "../src/app";
 import { db } from "../src/db/mysql";
 import { MySqlAuthRepository } from "../src/repositories/auth-repository";
 import { MySqlRescueWorkflowRepository } from "../src/repositories/rescue-workflow-repository";
 import { env } from "../src/config/env";
 import { MySqlMissionRepository } from "../src/repositories/mission-repository";
+import { testMailbox } from "../src/services/email";
 
 describe("MySQL persistence integration", () => {
   const workflow = new MySqlRescueWorkflowRepository(db);
@@ -19,6 +22,8 @@ describe("MySQL persistence integration", () => {
   const userId = randomUUID();
   const deletedUserId = randomUUID();
   const concurrentDeletedUserId = randomUUID();
+  let emailFlowUserId = "";
+  const emailFlowAddress = `auth-flow-${randomUUID()}@example.com`;
 
   afterAll(async () => {
     if (createdMissionId) {
@@ -42,7 +47,67 @@ describe("MySQL persistence integration", () => {
       deletedUserId,
       concurrentDeletedUserId,
     ]);
+    if (emailFlowUserId) {
+      await db.execute("DELETE FROM auth_sessions WHERE user_id=?", [emailFlowUserId]);
+      await db.execute("DELETE FROM auth_challenges WHERE user_id=?", [emailFlowUserId]);
+      await db.execute("DELETE FROM users WHERE id=?", [emailFlowUserId]);
+    }
     await db.end();
+  });
+
+  it("completes administrator-created email verification and role activation", async () => {
+    testMailbox.clear();
+    const emitted: Array<{ room: string; event: string; data: unknown }> = [];
+    const app = createApp();
+    app.set("io", {
+      to: (room: string) => ({
+        emit: (event: string, data: unknown) => emitted.push({ room, event, data }),
+      }),
+    });
+    const adminLogin = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "admin@aegis.local", password: "AegisDemo!2026" })
+      .expect(200);
+    const authorization = `Bearer ${adminLogin.body.data.token as string}`;
+
+    const created = await request(app)
+      .post("/api/admin/users")
+      .set("authorization", authorization)
+      .send({
+        name: "Email Flow User",
+        email: emailFlowAddress,
+        password: "InitialPass!2026",
+      })
+      .expect(201);
+    const createdId = created.body.data.id as string;
+    emailFlowUserId = createdId;
+    expect(created.body.data.emailSent).toBe(true);
+
+    const message = testMailbox.all().at(-1);
+    expect(message?.to).toBe(emailFlowAddress);
+    const link = message?.text.match(/https?:\/\/\S+\/verify-email\?user=[^\s]+/)?.[0];
+    expect(link).toBeTruthy();
+    const url = new URL(link!);
+    const verificationResponse = await request(app)
+      .post("/api/auth/email/verify-link")
+      .send({ userId: createdId, token: url.searchParams.get("token") });
+    expect(verificationResponse.status, JSON.stringify(verificationResponse.body)).toBe(200);
+    expect(emitted).toContainEqual(
+      expect.objectContaining({ room: "admin", event: "USER_EMAIL_VERIFIED" }),
+    );
+
+    await request(app)
+      .patch(`/api/admin/users/${createdId}`)
+      .set("authorization", authorization)
+      .send({ role: "observer", status: "ACTIVE" })
+      .expect(200);
+    const userLogin = await request(app)
+      .post("/api/auth/login")
+      .send({ email: emailFlowAddress, password: "InitialPass!2026" })
+      .expect(200);
+    expect(userLogin.body.data.user).toEqual(
+      expect.objectContaining({ role: "observer", mustChangePassword: true }),
+    );
   });
 
   it("persists an alert-linked authorized mission and ordered waypoints", async () => {

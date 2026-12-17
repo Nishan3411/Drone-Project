@@ -140,4 +140,53 @@ describe("telemetry validation", () => {
       ),
     ).toThrowError("Impossible position jump");
   });
+
+  it("refuses to load a second mission while one is on the drone", async () => {
+    const simulator = new SimulatorDroneProvider(100);
+    await simulator.connect(device);
+    await simulator.uploadMission(device, mission);
+    await expect(simulator.uploadMission(device, { ...mission, id: "M-2" })).rejects.toMatchObject({
+      code: "DRONE_BUSY",
+    });
+  });
+  it("actually stops the flight on RETURN_HOME and reports the abort", async () => {
+    vi.useFakeTimers();
+    const simulator = new SimulatorDroneProvider(100);
+    const telemetry = vi.fn();
+    const aborted = vi.fn();
+    simulator.on("telemetry", telemetry);
+    simulator.on("missionAborted", aborted);
+    await simulator.connect(device);
+    await simulator.uploadMission(device, mission);
+    await simulator.startMission(device, mission);
+    simulator.executeUploadedMission(device);
+    await vi.advanceTimersByTimeAsync(150);
+    const ack = await simulator.sendCommand(device, {
+      commandId: "c-rth",
+      name: "RETURN_HOME",
+      missionId: "M-1",
+    });
+    expect(ack.acknowledged).toBe(true);
+    expect(aborted).toHaveBeenCalledWith(
+      expect.objectContaining({ missionId: "M-1", command: "RETURN_HOME" }),
+    );
+    const count = telemetry.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(telemetry).toHaveBeenCalledTimes(count);
+    expect(simulator.isBusy()).toBe(false);
+    vi.useRealTimers();
+  });
+  it("rejects commands for another mission or that the simulator cannot perform", async () => {
+    const simulator = new SimulatorDroneProvider(100);
+    await simulator.connect(device);
+    await simulator.uploadMission(device, mission);
+    expect(
+      (await simulator.sendCommand(device, { commandId: "c1", name: "LAND", missionId: "M-9" }))
+        .acknowledged,
+    ).toBe(false);
+    expect(
+      (await simulator.sendCommand(device, { commandId: "c2", name: "GOTO", missionId: "M-1" }))
+        .acknowledged,
+    ).toBe(false);
+  });
 });

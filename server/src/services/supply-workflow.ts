@@ -39,6 +39,27 @@ export class SupplyWorkflowError extends Error {
   }
 }
 
+/** AI confidence (percent) at or above which a delivery can be authorized without a written reason. */
+export const AUTHORIZE_CONFIDENCE_PERCENT = 90;
+/** Minimum length of a written justification for a low-confidence decision. */
+export const MIN_JUSTIFICATION_LENGTH = 15;
+
+export function hasJustification(text: string | undefined) {
+  return (text?.trim().length ?? 0) >= MIN_JUSTIFICATION_LENGTH;
+}
+
+/**
+ * Below 90% AI confidence a commander may still authorize a delivery (people in murky flood
+ * footage often score low), but only with a written reason that goes into the audit log.
+ */
+export function assertAuthorizationJustified(confidencePercent: number, justification?: string) {
+  if (confidencePercent >= AUTHORIZE_CONFIDENCE_PERCENT || hasJustification(justification)) return;
+  throw new SupplyWorkflowError(
+    "LOW_CONFIDENCE_JUSTIFICATION_REQUIRED",
+    `AI confidence is ${confidencePercent.toFixed(1)}%, below ${AUTHORIZE_CONFIDENCE_PERCENT}%. Record why this delivery is justified (at least ${MIN_JUSTIFICATION_LENGTH} characters).`,
+  );
+}
+
 export function calculatePayloadWeight(
   payloadKind: SupplyPayloadKind,
   quantity: number,

@@ -45,6 +45,7 @@ function AdminDashboard() {
   const [detections, setDetections] = useState<AdminDetection[]>([]);
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [message, setMessage] = useState("");
+  const [verificationPreviewUrl, setVerificationPreviewUrl] = useState("");
   const [userFilter, setUserFilter] = useState<
     "ALL" | "ACTIVE" | "SUSPENDED" | "PENDING" | "UNASSIGNED"
   >("ALL");
@@ -133,14 +134,18 @@ function AdminDashboard() {
   const createUser = async (event: React.FormEvent) => {
     event.preventDefault();
     setMessage("");
+    setVerificationPreviewUrl("");
     try {
       const created = await adminService.createUser(form);
       setForm({ name: "", email: "", password: "" });
       setMessage(
-        created.emailSent
-          ? "User created. Secure verification link sent by email."
-          : "User created, but email delivery failed. Use Resend verification.",
+        created.verificationPreviewUrl
+          ? "Temporary local verification is ready. Open the link below."
+          : created.emailSent
+            ? "User created. Secure verification link sent by email."
+            : "User created, but email delivery failed. Use Resend verification email.",
       );
+      setVerificationPreviewUrl(created.verificationPreviewUrl ?? "");
       await refresh();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Unable to create user");
@@ -156,9 +161,15 @@ function AdminDashboard() {
   };
   const resend = async (account: AdminUser) => {
     setMessage("");
+    setVerificationPreviewUrl("");
     try {
-      await adminService.resendVerification(account.id);
-      setMessage(`Verification email sent to ${account.email}.`);
+      const result = await adminService.resendVerification(account.id);
+      setVerificationPreviewUrl(result.verificationPreviewUrl ?? "");
+      setMessage(
+        result.verificationPreviewUrl
+          ? "Temporary local verification is ready. Open the link below."
+          : `Verification email sent to ${account.email}.`,
+      );
     } catch (e) {
       setMessage(e instanceof Error ? e.message : `Email delivery to ${account.email} failed.`);
     }
@@ -192,10 +203,14 @@ function AdminDashboard() {
     <div className="flex min-h-screen bg-background text-foreground">
       <aside className="w-64 border-r border-border bg-card p-4">
         <div className="mb-7 flex items-center gap-3">
-          <ShieldCheck className="text-primary" />
+          <img
+            src="/brand/aeroguard-icon.png"
+            alt="AeroGuard drone logo"
+            className="size-10 rounded-md object-cover"
+          />
           <div>
             <div className="font-display font-bold">ADMINISTRATION</div>
-            <div className="text-[10px] text-muted-foreground">AI RESCUE COMMAND</div>
+            <div className="text-[10px] text-muted-foreground">AEROGUARD</div>
           </div>
         </div>
         <nav className="space-y-1 text-sm">
@@ -239,6 +254,16 @@ function AdminDashboard() {
         {message && (
           <div role="status" className="rounded border border-primary/30 bg-primary/5 p-3 text-sm">
             {message}
+            {verificationPreviewUrl && (
+              <a
+                className="ml-2 font-semibold text-primary underline"
+                href={verificationPreviewUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Verify this user now
+              </a>
+            )}
           </div>
         )}
         <section id="overview" className="grid grid-cols-2 gap-3 lg:grid-cols-6">
@@ -351,7 +376,7 @@ function AdminDashboard() {
                           onClick={() => void resend(account)}
                           className="text-primary underline"
                         >
-                          Resend verification
+                          Resend verification email
                         </button>
                       ) : account.status === "ACTIVE" && account.role !== "admin" ? (
                         <button onClick={() => void suspend(account)} className="text-warning">

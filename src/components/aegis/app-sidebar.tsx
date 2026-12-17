@@ -10,8 +10,8 @@ import {
   Map,
   Package,
   Settings,
-  ShieldCheck,
   LogOut,
+  Smartphone,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-context";
@@ -24,7 +24,8 @@ const NAV = [
   { n: "05", to: "/alerts", label: "Alert Center", icon: BellRing },
   { n: "06", to: "/history", label: "Mission History", icon: History },
   { n: "07", to: "/analytics", label: "Analytics", icon: BarChart3 },
-  { n: "08", to: "/settings", label: "Settings", icon: Settings },
+  { n: "08", to: "/responder", label: "Field Responder", icon: Smartphone },
+  { n: "09", to: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
 export function AppSidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
@@ -39,16 +40,18 @@ export function AppSidebar({ collapsed, onToggle }: { collapsed: boolean; onTogg
       )}
     >
       <div className="flex h-14 items-center gap-2.5 border-b border-sidebar-border px-4">
-        <div className="relative grid size-8 shrink-0 place-items-center rounded-sm border border-primary/40 bg-primary/10">
-          <ShieldCheck className="size-4 text-primary" />
-        </div>
+        <img
+          src="/brand/aeroguard-icon.png"
+          alt="AeroGuard drone logo"
+          className="size-9 shrink-0 rounded-md object-cover"
+        />
         {!collapsed && (
           <div className="min-w-0">
             <div className="truncate font-display text-[14px] font-bold tracking-tight">
-              AegisDrone AI
+              AeroGuard
             </div>
             <div className="truncate text-[10px] tracking-[0.08em] text-muted-foreground">
-              Autonomous Mission Intelligence
+              Rescue Mission Control
             </div>
           </div>
         )}

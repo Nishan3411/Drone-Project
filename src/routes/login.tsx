@@ -1,6 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { ShieldCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { runtimeConfig } from "@/config/runtime";
 import { authService } from "@/services/api/auth-service";
@@ -10,8 +9,9 @@ export const Route = createFileRoute("/login")({ component: LoginPage });
 function LoginPage() {
   const { login, demoLogin } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState("operator@aegis.local");
-  const [password, setPassword] = useState("AegisDemo!2026");
+  // Demo credentials are pre-filled only in local dev builds, never in production bundles.
+  const [email, setEmail] = useState(import.meta.env.DEV ? "operator@aegis.local" : "");
+  const [password, setPassword] = useState(import.meta.env.DEV ? "AegisDemo!2026" : "");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [recovery, setRecovery] = useState(false);
@@ -102,11 +102,13 @@ function LoginPage() {
         className="w-full max-w-sm rounded-sm border border-primary/30 bg-card p-6 shadow-2xl"
       >
         <div className="mb-6 flex items-center gap-3">
-          <div className="grid size-10 place-items-center rounded-sm border border-primary/40 bg-primary/10">
-            <ShieldCheck className="size-5 text-primary" />
-          </div>
+          <img
+            src="/brand/aeroguard-icon.png"
+            alt="AeroGuard drone logo"
+            className="size-12 rounded-md object-cover"
+          />
           <div>
-            <h1 className="font-display text-lg font-bold">AI RESCUE COMMAND</h1>
+            <h1 className="font-display text-lg font-bold">AeroGuard</h1>
             <p className="label-xs">Secure mission access</p>
           </div>
         </div>
@@ -269,7 +271,7 @@ function LoginPage() {
             }
             className="mt-2 w-full text-xs text-muted-foreground underline"
           >
-            Resend verification code
+            Resend verification email
           </button>
         )}
       </form>

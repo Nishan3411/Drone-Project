@@ -11,6 +11,7 @@ export function TelemetryCard({
   tone = "default",
   trend,
   spark,
+  meter,
 }: {
   label: string;
   value: string | number;
@@ -20,6 +21,8 @@ export function TelemetryCard({
   tone?: "default" | "primary" | "success" | "warning" | "critical" | undefined;
   trend?: number | undefined;
   spark?: number[] | undefined;
+  /** Optional 0–100 gauge drawn under the value; it glides between readings. */
+  meter?: number | undefined;
 }) {
   const accent =
     tone === "primary"
@@ -48,7 +51,7 @@ export function TelemetryCard({
         <span className={cn("opacity-70", accent)}>{icon}</span>
       </div>
       <div className="mt-1.5 flex items-baseline gap-1">
-        <span className={cn("num text-[26px] font-semibold leading-none", accent)}>{value}</span>
+        <span className={cn("num text-[30px] font-semibold leading-none", accent)}>{value}</span>
         {unit && <span className="num text-[12px] text-muted-foreground">{unit}</span>}
         {typeof trend === "number" && (
           <span
@@ -62,6 +65,21 @@ export function TelemetryCard({
           </span>
         )}
       </div>
+      {typeof meter === "number" && (
+        <div
+          className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-elevated"
+          role="meter"
+          aria-label={label}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(meter)}
+        >
+          <div
+            className={cn("h-full rounded-full transition-[width] duration-1000 ease-linear", bar)}
+            style={{ width: `${Math.max(0, Math.min(100, meter))}%` }}
+          />
+        </div>
+      )}
       {spark && spark.length > 1 && (
         <svg viewBox="0 0 100 22" preserveAspectRatio="none" className="mt-2 h-5 w-full">
           <polyline

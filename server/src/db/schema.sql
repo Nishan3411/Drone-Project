@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 CREATE TABLE IF NOT EXISTS audit_events (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id CHAR(36),
-  role ENUM('observer','operator','commander','admin'),
+  role ENUM('unassigned','observer','operator','commander','admin'),
   action VARCHAR(80) NOT NULL,
   mission_id VARCHAR(64),
   target_id VARCHAR(64),

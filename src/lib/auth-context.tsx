@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { authService, type AuthUser } from "@/services/api/auth-service";
-import { authToken } from "@/services/api/api-client";
+import { authToken, SESSION_EXPIRED_EVENT, setReauthenticator } from "@/services/api/api-client";
 
 const USER_KEY = "aegis.auth.user";
 
@@ -28,8 +28,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [ready, setReady] = useState(false);
 
+  // Recover from a rejected session (expired token, or the API restarted and forgot it).
   useEffect(() => {
-    setUser(storedUser());
+    const skipLogin = import.meta.env.DEV && import.meta.env["VITE_SKIP_LOGIN"] === "true";
+    if (skipLogin)
+      setReauthenticator(async () => {
+        const next = await authService.demoLogin("commander");
+        window.sessionStorage.setItem(USER_KEY, JSON.stringify(next));
+        setUser(next);
+        return true;
+      });
+    const expired = () => {
+      window.sessionStorage.removeItem(USER_KEY);
+      setUser(null);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, expired);
+    return () => {
+      setReauthenticator(null);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, expired);
+    };
+  }, []);
+
+  useEffect(() => {
+    const existing = storedUser();
+    // TEMPORARY dev-only bypass: with VITE_SKIP_LOGIN=true, sign in with the demo account
+    // automatically instead of showing the email/password form. Never active in production builds.
+    if (!existing && import.meta.env.DEV && import.meta.env["VITE_SKIP_LOGIN"] === "true") {
+      // Commander can run the whole judge demo, including authorizing and dispatching supplies.
+      authService
+        .demoLogin("commander")
+        .then((next) => {
+          window.sessionStorage.setItem(USER_KEY, JSON.stringify(next));
+          setUser(next);
+        })
+        .catch((error: unknown) => console.error("Auto demo login failed", error))
+        .finally(() => setReady(true));
+      return;
+    }
+    setUser(existing);
     setReady(true);
   }, []);
 

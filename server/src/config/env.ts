@@ -12,6 +12,11 @@ const schema = z.object({
   DB_PASSWORD: z.string().default(""),
   JWT_SECRET: z.string().min(32).default("development-only-secret-change-me-123456"),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(300).max(86400).default(3600),
+  EMAIL_PROVIDER: z.enum(["auto", "gmail", "resend", "test"]).default("auto"),
+  LOCAL_EMAIL_PREVIEW: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
   EMAIL_WEBHOOK_URL: z.preprocess(
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().url().optional(),
@@ -29,6 +34,27 @@ const schema = z.object({
         return z.string().email().safeParse(address.trim()).success;
       }, "RESEND_FROM_EMAIL must contain a valid email address")
       .optional(),
+  ),
+  SMTP_HOST: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().optional(),
+  ),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_SECURE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  SMTP_USER: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().email().optional(),
+  ),
+  SMTP_PASS: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().min(8).optional(),
+  ),
+  SMTP_FROM: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().optional(),
   ),
   EMAIL_FROM: z.string().email().default("security@aegis.local"),
   OTP_EXPIRY_SECONDS: z.coerce.number().int().min(60).max(1800).default(300),
@@ -49,6 +75,39 @@ const schema = z.object({
 });
 
 const parsed = schema.parse(process.env);
+
+function missingEmailConfiguration(provider: "gmail" | "resend") {
+  const required =
+    provider === "gmail"
+      ? (["SMTP_HOST", "SMTP_USER", "SMTP_PASS", "SMTP_FROM"] as const)
+      : (["RESEND_API_KEY", "RESEND_FROM_EMAIL"] as const);
+  return required.filter((key) => !parsed[key]);
+}
+
+const configuredEmailProvider = (() => {
+  if (parsed.EMAIL_PROVIDER === "gmail" || parsed.EMAIL_PROVIDER === "resend") {
+    const missing = missingEmailConfiguration(parsed.EMAIL_PROVIDER);
+    if (missing.length)
+      throw new Error(
+        `${parsed.EMAIL_PROVIDER === "gmail" ? "GMAIL" : "RESEND"}_EMAIL_PROVIDER_MISCONFIGURED Missing ${missing.join(", ")}`,
+      );
+    return parsed.EMAIL_PROVIDER;
+  }
+  if (parsed.EMAIL_PROVIDER === "test") {
+    if (
+      parsed.NODE_ENV !== "test" &&
+      parsed.DATA_MODE !== "demo" &&
+      !(parsed.NODE_ENV === "development" && parsed.LOCAL_EMAIL_PREVIEW)
+    )
+      throw new Error("TEST_EMAIL_PROVIDER_NOT_ALLOWED outside test or demo mode");
+    return "test" as const;
+  }
+  if (parsed.SMTP_HOST && parsed.SMTP_USER && parsed.SMTP_PASS && parsed.SMTP_FROM)
+    return "gmail" as const;
+  if (parsed.RESEND_API_KEY && parsed.RESEND_FROM_EMAIL) return "resend" as const;
+  if (parsed.NODE_ENV === "test" || parsed.DATA_MODE === "demo") return "test" as const;
+  throw new Error("EMAIL_PROVIDER_MISCONFIGURED No complete Gmail or Resend configuration found");
+})();
 if (parsed.NODE_ENV === "production") {
   if (parsed.JWT_SECRET === "development-only-secret-change-me-123456")
     throw new Error("Invalid production configuration: JWT_SECRET must be explicitly configured");
@@ -71,4 +130,5 @@ export const env = {
   CONFIGURED_DATA_MODE: parsed.DATA_MODE,
   DATA_MODE: parsed.DATA_MODE === "simulator" ? ("live" as const) : parsed.DATA_MODE,
   DRONE_PROVIDER: provider,
+  EMAIL_PROVIDER: configuredEmailProvider,
 };

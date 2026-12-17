@@ -1,3 +1,13 @@
+/* Self-hosted fonts: no Google Fonts request, so the UI looks identical offline. */
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@import "@fontsource/space-grotesk/500.css";
+@import "@fontsource/space-grotesk/600.css";
+@import "@fontsource/space-grotesk/700.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/600.css";
 @import "tailwindcss" source(none);
 @source "../src";
 @import "tw-animate-css";
@@ -5,7 +15,7 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * AegisDrone AI — aerospace mission-control design system.
+ * AeroGuard — aerospace mission-control design system.
  * All colors are oklch tokens. Never hardcode colors in components.
  */
 
@@ -120,9 +130,11 @@
     color-mix(in oklab, var(--card) 96%, transparent)
   );
   --gradient-accent: linear-gradient(90deg, var(--primary), var(--secondary));
-  --shadow-panel: 0 1px 0 0 color-mix(in oklab, var(--foreground) 4%, transparent) inset,
+  --shadow-panel:
+    0 1px 0 0 color-mix(in oklab, var(--foreground) 4%, transparent) inset,
     0 18px 40px -28px oklch(0 0 0 / 80%);
-  --glow-primary: 0 0 0 1px color-mix(in oklab, var(--primary) 35%, transparent),
+  --glow-primary:
+    0 0 0 1px color-mix(in oklab, var(--primary) 35%, transparent),
     0 0 24px -6px color-mix(in oklab, var(--primary) 45%, transparent);
 }
 
@@ -171,6 +183,62 @@
   }
 }
 
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes confetti-fall {
+  0% {
+    opacity: 1;
+    translate: 0 -20px;
+  }
+  100% {
+    opacity: 0;
+    translate: 0 105vh;
+    rotate: 540deg;
+  }
+}
+
+@keyframes draw-in {
+  from {
+    stroke-dashoffset: var(--draw-length, 400);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* New rows and cards ease in instead of popping into place. */
+@utility animate-enter {
+  animation: alert-in 220ms ease-out both;
+}
+
+.confetti-piece {
+  animation-name: confetti-fall;
+  animation-timing-function: cubic-bezier(0.25, 0.6, 0.5, 1);
+  animation-fill-mode: both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  .confetti-piece {
+    display: none;
+  }
+}
+
 @utility panel {
   background-image: var(--gradient-panel);
   border: 1px solid var(--color-border);
@@ -200,9 +268,9 @@
 }
 
 @utility label-xs {
-  font-size: 10px;
-  line-height: 1.2;
-  letter-spacing: 0.14em;
+  font-size: 10.5px;
+  line-height: 1.25;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--color-muted-foreground);
   font-weight: 600;

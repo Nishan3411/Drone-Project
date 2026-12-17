@@ -29,6 +29,16 @@ let heartbeatTimer: NodeJS.Timeout | undefined;
 let accepted = 0;
 const missionCommands = new Map<string, string>();
 const payloadProvider = new SimulatorPayloadProvider();
+let dispatchInFlight: string | null = null;
+
+/** Wraps an async event handler so a thrown error is logged instead of crashing the process. */
+function guarded<A extends unknown[]>(name: string, handler: (...args: A) => Promise<void> | void) {
+  return (...args: A) => {
+    Promise.resolve()
+      .then(() => handler(...args))
+      .catch((error: unknown) => console.error(`Drone runtime handler "${name}" failed`, error));
+  };
+}
 export async function withCommandTimeout<T>(
   operation: Promise<T>,
   timeoutMs = env.DRONE_COMMAND_TIMEOUT_SECONDS * 1000,
@@ -93,25 +103,55 @@ export async function initializeDroneRuntime(server: Server) {
     const persistedDevice = await repositories.drones.ensureSimulator(device.deviceId);
     const sim = provider as SimulatorDroneProvider;
     sim.initializeSequence(Number(persistedDevice?.lastSequence ?? 0));
-    sim.on("connected", async () => {
-      await repositories.drones.connection(device.deviceId, "DEGRADED");
-    });
-    sim.on("disconnected", async () => {
-      await repositories.drones.connection(device.deviceId, "DISCONNECTED");
-      io?.emit("DRONE_DISCONNECTED", { deviceId: device.deviceId });
-      for (const mission of await repositories.missions.activeForDrone(device.id)) {
+    sim.on(
+      "connected",
+      guarded("connected", async () => {
+        await repositories.drones.connection(device.deviceId, "DEGRADED");
+      }),
+    );
+    sim.on(
+      "disconnected",
+      guarded("disconnected", async () => {
+        await repositories.drones.connection(device.deviceId, "DISCONNECTED");
+        io?.emit("DRONE_DISCONNECTED", { deviceId: device.deviceId });
+        for (const mission of await repositories.missions.activeForDrone(device.id)) {
+          await repositories.missions.providerTransition(
+            String(mission.id),
+            "FAILED",
+            "DRONE_MISSION_FAILED",
+            { reason: "Simulator disconnected; operator review required before retry" },
+          );
+          sim.releaseMission(String(mission.id));
+          io?.to(`mission:${mission.id}`).emit("DRONE_MISSION_FAILED", {
+            missionId: mission.id,
+            reason: "DRONE_DISCONNECTED",
+          });
+        }
+      }),
+    );
+    sim.on(
+      "missionAborted",
+      guarded("missionAborted", async (e: { missionId: string; command: string }) => {
         await repositories.missions.providerTransition(
-          String(mission.id),
+          e.missionId,
           "FAILED",
-          "DRONE_MISSION_FAILED",
-          { reason: "Simulator disconnected; operator review required before retry" },
+          "DRONE_MISSION_ABORTED",
+          {
+            ...e,
+            reason: `Operator command ${e.command} ended the mission`,
+          },
         );
-        io?.to(`mission:${mission.id}`).emit("DRONE_MISSION_FAILED", {
-          missionId: mission.id,
-          reason: "DRONE_DISCONNECTED",
+        const commandId = missionCommands.get(e.missionId);
+        if (commandId) {
+          await repositories.drones.commandStatus(commandId, "FAILED", `Aborted by ${e.command}`);
+          missionCommands.delete(e.missionId);
+        }
+        io?.to(`mission:${e.missionId}`).emit("DRONE_MISSION_FAILED", {
+          missionId: e.missionId,
+          reason: e.command,
         });
-      }
-    });
+      }),
+    );
     sim.on("telemetry", async (t) => {
       try {
         accepted++;
@@ -138,98 +178,113 @@ export async function initializeDroneRuntime(server: Server) {
       }
     });
     sim.on("heartbeat", (e) => io?.emit("DRONE_HEARTBEAT", e));
-    sim.on("missionStarted", async (e) => {
-      await repositories.missions.providerTransition(
-        e.missionId,
-        "IN_PROGRESS",
-        "DRONE_MISSION_STARTED",
-        e,
-      );
-      io?.emit("DRONE_MISSION_STARTED", e);
-    });
-    sim.on("waypointReached", async (e) => {
-      await repositories.missions.markWaypointReached(e.missionId, e.waypointId);
-      await repositories.missions.appendEvent(e.missionId, "WAYPOINT_REACHED", e);
-      io?.to(`mission:${e.missionId}`).emit("WAYPOINT_REACHED", e);
-    });
-    sim.on("targetReached", async (e) => {
-      await repositories.missions.appendEvent(e.missionId, "TARGET_REACHED", e);
-      io?.to(`mission:${e.missionId}`).emit("TARGET_REACHED", e);
-      const supply = await repositories.rescueWorkflow.findDispatchableSupplyMission(e.missionId);
-      if (supply) {
-        const commandId = await repositories.drones.createCommand({
-          deviceId: device.deviceId,
-          missionId: e.missionId,
-          requestedBy: String(supply.createdBy),
-          command: "SIMULATED_PAYLOAD_RELEASE",
-          payload: { supplyMissionId: supply.id },
-        });
-        await repositories.drones.commandStatus(commandId, "SENT");
-        io?.to(`mission:${e.missionId}`).emit("PAYLOAD_RELEASE_REQUESTED", {
-          missionId: e.missionId,
-          supplyMissionId: supply.id,
-          simulated: true,
-        });
-        const payloadAck = await payloadProvider.release({
-          commandId,
-          missionId: e.missionId,
-          supplyMissionId: String(supply.id),
-        });
-        if (!payloadAck.acknowledged)
-          throw Object.assign(new Error("Payload simulator did not acknowledge release"), {
-            code: "PAYLOAD_ACKNOWLEDGEMENT_FAILED",
-          });
-        await repositories.drones.commandStatus(commandId, "ACKNOWLEDGED");
-        await repositories.rescueWorkflow.transitionSupplyMission(
-          String(supply.id),
-          "DELIVERED",
-          String(supply.createdBy),
-          { commandId },
+    sim.on(
+      "missionStarted",
+      guarded("missionStarted", async (e: { missionId: string; timestamp: string }) => {
+        await repositories.missions.providerTransition(
+          e.missionId,
+          "IN_PROGRESS",
+          "DRONE_MISSION_STARTED",
+          e,
         );
-        io?.to(`mission:${e.missionId}`).emit("PAYLOAD_RELEASED", {
-          missionId: e.missionId,
-          supplyMissionId: supply.id,
-          commandId,
-          simulated: true,
-          label: "SIMULATED PAYLOAD RELEASE",
-        });
-      }
-    });
-    sim.on("missionCompleted", async (e) => {
-      await repositories.missions.providerTransition(
-        e.missionId,
-        "COMPLETED",
-        "DRONE_MISSION_COMPLETED",
-        e,
-      );
-      const commandId = missionCommands.get(e.missionId);
-      if (commandId) {
-        await repositories.drones.commandStatus(commandId, "COMPLETED");
-        missionCommands.delete(e.missionId);
-      }
-      io?.to(`mission:${e.missionId}`).emit("DRONE_MISSION_COMPLETED", e);
-    });
+        io?.emit("DRONE_MISSION_STARTED", e);
+      }),
+    );
+    sim.on(
+      "waypointReached",
+      guarded("waypointReached", async (e: { missionId: string; waypointId: string }) => {
+        await repositories.missions.markWaypointReached(e.missionId, e.waypointId);
+        await repositories.missions.appendEvent(e.missionId, "WAYPOINT_REACHED", e);
+        io?.to(`mission:${e.missionId}`).emit("WAYPOINT_REACHED", e);
+      }),
+    );
+    sim.on(
+      "targetReached",
+      guarded("targetReached", async (e: { missionId: string; waypointId: string }) => {
+        await repositories.missions.appendEvent(e.missionId, "TARGET_REACHED", e);
+        io?.to(`mission:${e.missionId}`).emit("TARGET_REACHED", e);
+        const supply = await repositories.rescueWorkflow.findDispatchableSupplyMission(e.missionId);
+        if (supply) {
+          const commandId = await repositories.drones.createCommand({
+            deviceId: device.deviceId,
+            missionId: e.missionId,
+            requestedBy: String(supply.createdBy),
+            command: "SIMULATED_PAYLOAD_RELEASE",
+            payload: { supplyMissionId: supply.id },
+          });
+          await repositories.drones.commandStatus(commandId, "SENT");
+          io?.to(`mission:${e.missionId}`).emit("PAYLOAD_RELEASE_REQUESTED", {
+            missionId: e.missionId,
+            supplyMissionId: supply.id,
+            simulated: true,
+          });
+          const payloadAck = await payloadProvider.release({
+            commandId,
+            missionId: e.missionId,
+            supplyMissionId: String(supply.id),
+          });
+          if (!payloadAck.acknowledged)
+            throw Object.assign(new Error("Payload simulator did not acknowledge release"), {
+              code: "PAYLOAD_ACKNOWLEDGEMENT_FAILED",
+            });
+          await repositories.drones.commandStatus(commandId, "ACKNOWLEDGED");
+          await repositories.rescueWorkflow.transitionSupplyMission(
+            String(supply.id),
+            "DELIVERED",
+            String(supply.createdBy),
+            { commandId },
+          );
+          io?.to(`mission:${e.missionId}`).emit("PAYLOAD_RELEASED", {
+            missionId: e.missionId,
+            supplyMissionId: supply.id,
+            commandId,
+            simulated: true,
+            label: "SIMULATED PAYLOAD RELEASE",
+          });
+        }
+      }),
+    );
+    sim.on(
+      "missionCompleted",
+      guarded("missionCompleted", async (e: { missionId: string; timestamp: string }) => {
+        await repositories.missions.providerTransition(
+          e.missionId,
+          "COMPLETED",
+          "DRONE_MISSION_COMPLETED",
+          e,
+        );
+        const commandId = missionCommands.get(e.missionId);
+        if (commandId) {
+          await repositories.drones.commandStatus(commandId, "COMPLETED");
+          missionCommands.delete(e.missionId);
+        }
+        io?.to(`mission:${e.missionId}`).emit("DRONE_MISSION_COMPLETED", e);
+      }),
+    );
     await provider.connect(device);
   }
-  heartbeatTimer = setInterval(async () => {
-    if (provider.kind !== "simulator") return;
-    const state = await repositories.drones.get(device.deviceId);
-    if (!state?.lastHeartbeat) return;
-    const age = (Date.now() - new Date(String(state.lastHeartbeat)).getTime()) / 1000;
-    const status =
-      age >= env.DRONE_DISCONNECT_TIMEOUT_SECONDS
-        ? "DISCONNECTED"
-        : age >= env.DRONE_HEARTBEAT_TIMEOUT_SECONDS
-          ? "STALE"
-          : "CONNECTED";
-    if (status !== state.connectionStatus) {
-      await repositories.drones.connection(device.deviceId, status);
-      io?.emit(status === "DISCONNECTED" ? "DRONE_DISCONNECTED" : "DRONE_HEARTBEAT", {
-        deviceId: device.deviceId,
-        status,
-      });
-    }
-  }, 1000);
+  heartbeatTimer = setInterval(
+    guarded("heartbeat", async () => {
+      if (provider.kind !== "simulator") return;
+      const state = await repositories.drones.get(device.deviceId);
+      if (!state?.lastHeartbeat) return;
+      const age = (Date.now() - new Date(String(state.lastHeartbeat)).getTime()) / 1000;
+      const status =
+        age >= env.DRONE_DISCONNECT_TIMEOUT_SECONDS
+          ? "DISCONNECTED"
+          : age >= env.DRONE_HEARTBEAT_TIMEOUT_SECONDS
+            ? "STALE"
+            : "CONNECTED";
+      if (status !== state.connectionStatus) {
+        await repositories.drones.connection(device.deviceId, status);
+        io?.emit(status === "DISCONNECTED" ? "DRONE_DISCONNECTED" : "DRONE_HEARTBEAT", {
+          deviceId: device.deviceId,
+          status,
+        });
+      }
+    }),
+    1000,
+  );
   heartbeatTimer.unref();
 }
 
@@ -244,6 +299,25 @@ export async function dispatchToDrone(missionId: string, actorId: string) {
       status: 409,
       code: "SIMULATOR_NOT_SELECTED",
     });
+  const sim = provider as SimulatorDroneProvider;
+  if (
+    dispatchInFlight ||
+    sim.isBusy() ||
+    (await repositories.missions.activeForDrone(device.id)).length
+  )
+    throw Object.assign(new Error("The drone is already assigned to an active mission."), {
+      status: 409,
+      code: "DRONE_BUSY",
+    });
+  dispatchInFlight = missionId;
+  try {
+    return await dispatchClaimed(missionId, actorId, sim);
+  } finally {
+    dispatchInFlight = null;
+  }
+}
+
+async function dispatchClaimed(missionId: string, actorId: string, sim: SimulatorDroneProvider) {
   const mission = await missionPayload(missionId);
   await repositories.missions.assignDrone(missionId, device.id);
   const commandId = await repositories.drones.createCommand({
@@ -265,13 +339,14 @@ export async function dispatchToDrone(missionId: string, actorId: string) {
       deviceId: device.deviceId,
       commandId,
     });
-    (provider as SimulatorDroneProvider).executeUploadedMission(device);
+    sim.executeUploadedMission(device);
     io?.to(`mission:${missionId}`).emit("DRONE_COMMAND_ACKNOWLEDGED", { commandId, missionId });
     return {
       mission: await repositories.missions.get(missionId),
       command: await repositories.drones.getCommand(commandId),
     };
   } catch (error) {
+    sim.releaseMission(missionId);
     const timedOut = (error as { code?: string }).code === "DRONE_COMMAND_TIMEOUT";
     await repositories.drones.commandStatus(
       commandId,
@@ -287,6 +362,23 @@ export async function sendDroneCommand(input: {
   actorId: string;
   command: DroneCommandName;
 }) {
+  if (provider.kind === "simulator") {
+    const mission = await repositories.missions.get(input.missionId);
+    const status = String((mission as { status?: string } | null)?.status ?? "");
+    if (!mission || !["DISPATCHED", "IN_PROGRESS"].includes(status))
+      throw Object.assign(
+        new Error("Commands can only be sent to a dispatched or in-progress mission."),
+        {
+          status: 409,
+          code: "MISSION_NOT_ACTIVE",
+        },
+      );
+    if ((provider as SimulatorDroneProvider).activeMissionId !== input.missionId)
+      throw Object.assign(new Error("This mission is not the one flying on the drone."), {
+        status: 409,
+        code: "MISSION_NOT_ON_DRONE",
+      });
+  }
   const id = await repositories.drones.createCommand({
     deviceId: device.deviceId,
     missionId: input.missionId,

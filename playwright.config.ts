@@ -22,6 +22,7 @@ export default defineConfig({
         RESEND_API_KEY: "",
         RESEND_FROM_EMAIL: "",
         EMAIL_WEBHOOK_URL: "",
+        EMAIL_PROVIDER: "test",
       },
       reuseExistingServer: false,
       timeout: 30_000,
@@ -30,6 +31,9 @@ export default defineConfig({
       command: "npm run dev -- --host 127.0.0.1 --port 8180",
       url: "http://127.0.0.1:8180",
       env: {
+        // Pinned so tests never inherit the developer's .env (e.g. a temporary demo/skip-login setup).
+        VITE_DATA_MODE: "live",
+        VITE_SKIP_LOGIN: "false",
         VITE_API_BASE_URL: "http://127.0.0.1:4100/api",
         VITE_SOCKET_URL: "http://127.0.0.1:4100",
       },

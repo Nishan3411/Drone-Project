@@ -14,6 +14,7 @@ export interface AdminUser extends AuthUser {
   emailVerifiedAt?: string | null;
   createdAt?: string;
   emailSent?: boolean;
+  verificationPreviewUrl?: string;
 }
 
 export interface AuditEvent {
@@ -55,7 +56,12 @@ export const adminService = {
     ).data;
   },
   async resendVerification(userId: string) {
-    await apiRequest(`/admin/users/${userId}/resend-verification`, { method: "POST" });
+    return (
+      await apiRequest<{ data: { message: string; verificationPreviewUrl?: string } }>(
+        `/admin/users/${userId}/resend-verification`,
+        { method: "POST" },
+      )
+    ).data;
   },
   async users() {
     return (await apiRequest<{ data: AdminUser[] }>("/admin/users")).data;
