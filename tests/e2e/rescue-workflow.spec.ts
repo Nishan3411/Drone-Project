@@ -65,7 +65,7 @@ test("verified target creates and completes a simulated supply mission", async (
     .first();
   await expect(rescueRow).toBeVisible();
   await rescueRow.getByRole("button", { name: "Inspect" }).click();
-  await expect(page.getByRole("dialog").getByText("RESCUE-77")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("RESCUE-77").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Acknowledge alert" }).click();
   await page.getByRole("button", { name: "Assign to me" }).click();
@@ -75,16 +75,20 @@ test("verified target creates and completes a simulated supply mission", async (
   await page.getByLabel("Required payload").selectOption("medicine");
   await page.getByLabel("Quantity").fill("2");
   await page.getByRole("button", { name: "Create Supply Mission" }).click();
-  await expect(page.getByText("PENDING", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByRole("dialog").getByText("Pending", { exact: true }).first(),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Authorize Simulated Delivery" }).click();
   await page.getByRole("button", { name: "Dispatch Supply — Simulation" }).click();
   await page.getByRole("button", { name: "Confirm Simulated Delivery" }).click();
-  await expect(page.getByText("SIMULATED DELIVERY CONFIRMED", { exact: true })).toBeVisible();
+  await expect(page.getByText("Simulated delivery confirmed", { exact: true })).toBeVisible();
   await page
     .getByLabel("Resolution note")
     .fill("Supplies delivered and rescue target transferred safely.");
   await page.getByRole("button", { name: "Resolve alert" }).click();
-  await expect(page.getByText("RESOLVED", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByRole("dialog").getByText("Resolved", { exact: true }).first(),
+  ).toBeVisible();
   await page.reload();
   await expect(page.locator("tbody tr").filter({ hasText: "RESOLVED" }).first()).toBeVisible();
 
@@ -106,5 +110,5 @@ test("verified target creates and completes a simulated supply mission", async (
   await page.getByRole("button", { name: "Save mission as pending" }).click();
   await page.getByRole("button", { name: "Assign to me" }).click();
   await page.getByRole("button", { name: "Authorize mission" }).click();
-  await expect(page.getByText("AUTHORIZED", { exact: true })).toBeVisible();
+  await expect(page.getByText("Authorized", { exact: true }).first()).toBeVisible();
 });

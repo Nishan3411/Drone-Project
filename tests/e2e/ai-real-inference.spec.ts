@@ -20,8 +20,8 @@ test("local fixture produces a genuine person inference", async ({ page, request
     .locator('input[type="file"]')
     .setInputFiles(path.resolve("tests/fixtures/person-rescue.png"));
 
-  await expect(page.getByText("MODEL READY", { exact: true })).toBeVisible({ timeout: 150_000 });
-  await expect(page.getByText(/PERSON - \d+(\.\d+)?%/)).toBeVisible();
+  await expect(page.getByText("Model ready", { exact: true })).toBeVisible({ timeout: 150_000 });
+  await expect(page.getByText(/Person · \d+(\.\d+)?% AI confidence/)).toBeVisible();
   await expect(page.getByText(/YOLOv10n/).first()).toBeVisible();
   await expect(page.getByText("AI MODEL UNAVAILABLE", { exact: false })).toHaveCount(0);
 });
@@ -49,7 +49,7 @@ test("model unavailability is not reported as no detection", async ({ page, requ
     .locator('input[type="file"]')
     .setInputFiles(path.resolve("tests/fixtures/person-rescue.png"));
 
-  await expect(page.getByText("MODEL ERROR", { exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByText("Model error", { exact: true })).toBeVisible({ timeout: 45_000 });
   await expect(page.getByRole("alert")).toContainText("AI_INFERENCE_FAILED");
   await expect(page.getByText("AI MODEL UNAVAILABLE", { exact: false })).toBeVisible();
   await expect(page.getByText("AI analysis completed: no supported object detected.")).toHaveCount(
@@ -87,7 +87,9 @@ test("detects a person with no internet access (model, runtime and fonts are bun
     .locator('input[type="file"]')
     .setInputFiles(path.resolve("tests/fixtures/person-rescue.png"));
 
-  await expect(page.getByText(/PERSON - \d+(\.\d+)?%/)).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/Person · \d+(\.\d+)?% AI confidence/)).toBeVisible({
+    timeout: 90_000,
+  });
   expect(external).toEqual([]);
 });
 
@@ -105,5 +107,7 @@ test("one-click flood video runs real person detection", async ({ page, request 
   }, session.data);
   await page.goto("/detection");
   await page.getByRole("button", { name: "Try flood video" }).click();
-  await expect(page.getByText(/PERSON - \d+(\.\d+)?%/)).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/Person · \d+(\.\d+)?% AI confidence/).first()).toBeVisible({
+    timeout: 90_000,
+  });
 });

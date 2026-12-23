@@ -3,7 +3,8 @@ import type { AlertItem, Detection, MissionState, Telemetry } from "@/lib/missio
 export interface DemoTick {
   telemetry: Telemetry;
   detections: Detection[];
-  progress: number;
+  /** Index of the waypoint the scout is flying to. */
+  leg: number;
 }
 
 export interface MissionDataProvider {

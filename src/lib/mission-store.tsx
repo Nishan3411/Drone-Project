@@ -18,8 +18,10 @@ import type {
   RescueLocation,
   Telemetry,
   VerifiedRescueTarget,
+  Waypoint,
 } from "./mission-types";
 import { runtimeConfig } from "@/config/runtime";
+import { markWaypoints } from "@/domain/telemetry/flight-route";
 import { calculateBatteryEstimate } from "@/domain/telemetry/battery-model";
 import { selectSelectedTarget } from "@/domain/mission/selectors";
 import { getMissionDataProvider } from "@/providers/mission-data-source";
@@ -32,7 +34,8 @@ import { commandService } from "@/services/api/command-service";
 import type { RescueDetection } from "@/features/rescue-detection/types";
 import { rescueSupplyService } from "@/services/api/rescue-supply-service";
 import { alertService } from "@/services/api/alert-service";
-import { apiRequest } from "@/services/api/api-client";
+import { apiRequest, authToken } from "@/services/api/api-client";
+import { fleetService, type FleetState } from "@/services/api/fleet-service";
 
 const resources = mockMissionResources;
 
@@ -72,14 +75,18 @@ const INITIAL_TELEMETRY: Telemetry = {
   verticalSpeed: 0.4,
   signal: 92,
   satellites: 14,
-  distanceHome: 1.42,
+  distanceHome: 0.85,
   flightTimeSec: 9 * 60 + 38,
   cpuTemp: 54.6,
   windSpeed: 4.8,
-  heading: 47,
+  heading: 54,
+  roll: 0,
+  pitch: -6.8,
   lat: 23.0194,
   lng: 72.5668,
 };
+/** The demo opens mid-flight: just past the second waypoint, heading for the third. */
+const INITIAL_LEG = 3;
 const UNAVAILABLE_TELEMETRY: Telemetry = Object.fromEntries(
   Object.keys(INITIAL_TELEMETRY).map((key) => [key, 0]),
 ) as unknown as Telemetry;
@@ -90,7 +97,7 @@ interface MissionContextValue {
   drone: { id: string };
   operator: typeof resources.operator;
   home: typeof resources.home;
-  waypoints: typeof resources.waypoints;
+  waypoints: Waypoint[];
   geofence: typeof resources.geofence;
   noFlyZone: typeof resources.noFlyZone;
   missionHistory: typeof resources.missionHistory;
@@ -114,6 +121,8 @@ interface MissionContextValue {
     detection: RescueDetection,
     location: RescueLocation,
     assessment?: NeedsAssessment,
+    /** Small JPEG data URL of the person, cropped from the drone frame. */
+    photo?: string,
   ) => string;
   createRescueSupplyMission: (
     targetId: string,
@@ -124,6 +133,8 @@ interface MissionContextValue {
   dispatchRescueDelivery: (targetId: string) => Promise<void>;
   completeRescueDelivery: (targetId: string) => Promise<void>;
   hydrateRescueWorkflow: () => Promise<void>;
+  /** Scout + courier fleet (demo mode); null until the first read. */
+  fleet: FleetState | null;
   payloads: Payload[];
   authStageIndex: number;
   advanceAuth: () => void;
@@ -135,7 +146,8 @@ interface MissionContextValue {
   cloudConnected: boolean;
   setCloudConnected: (v: boolean) => void;
   utcTime: string;
-  progress: number;
+  /** Index of the waypoint the scout is flying to. */
+  scoutLeg: number;
   connections: ConnectionStatus;
 }
 
@@ -177,6 +189,10 @@ export function normalizeRescueTarget(
     ...(target.dispatchedAt ? { dispatchedAt: target.dispatchedAt } : {}),
     ...(target.deliveredAt ? { deliveredAt: target.deliveredAt } : {}),
     ...(target.failureReason ? { failureReason: target.failureReason } : {}),
+    ...(typeof target.photo === "string" && target.photo.startsWith("data:image/")
+      ? { photo: target.photo }
+      : {}),
+    ...(target.assessment?.situation ? { assessment: target.assessment } : {}),
   };
 }
 
@@ -227,17 +243,18 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   const [cloudConnected, setCloudConnected] = useState(configuredDemo);
   const [socketConnected, setSocketConnected] = useState(false);
   const [utcTime, setUtcTime] = useState("--:--:--");
-  const [progress, setProgress] = useState(0.42);
+  const [scoutLeg, setScoutLeg] = useState(INITIAL_LEG);
   const [rescueTimeline, setRescueTimeline] = useState<
     { t: string; label: string; detail: string }[]
   >([]);
   const [verifiedRescueTargets, setVerifiedRescueTargets] = useState<VerifiedRescueTarget[]>([]);
+  const [fleet, setFleet] = useState<FleetState | null>(null);
   const rescueSessionReady = useRef(false);
   const alertSeq = useRef(2042);
   const demoSnapshot = useRef({
     telemetry: INITIAL_TELEMETRY,
     detections: [...resources.initialDetections],
-    progress: 0.42,
+    leg: INITIAL_LEG,
   });
 
   useEffect(() => {
@@ -306,7 +323,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
       demoSnapshot.current = next;
       setTelemetry(next.telemetry);
       setDetections(next.detections);
-      setProgress(next.progress);
+      setScoutLeg(next.leg);
     }, runtimeConfig.telemetryIntervalMs);
     return () => clearInterval(t);
   }, [demoMode, missionState]);
@@ -401,7 +418,12 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const confirmRescueTarget = useCallback(
-    (detection: RescueDetection, location: RescueLocation, assessment?: NeedsAssessment) => {
+    (
+      detection: RescueDetection,
+      location: RescueLocation,
+      assessment?: NeedsAssessment,
+      photo?: string,
+    ) => {
       const targetId = `RESCUE-${detection.trackId.replace(/\D/g, "") || "01"}`;
       const target: VerifiedRescueTarget = {
         id: targetId,
@@ -418,6 +440,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
         simulatedLocation: location.source === "simulated",
         status: "VERIFIED",
         ...(assessment ? { assessment } : {}),
+        ...(photo ? { photo } : {}),
       };
       setVerifiedRescueTargets((current) => {
         const existing = current.some((item) => item.id === target.id);
@@ -583,10 +606,13 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     setVerifiedRescueTargets((current) =>
       targets.map((remote) => {
         const local = current.find((item) => item.id === remote.id);
-        // The needs assessment is worked out in this browser; keep it across server refreshes.
-        const withAssessment = local?.assessment
-          ? { ...remote, assessment: local.assessment }
-          : remote;
+        // The needs assessment and snapshot are made in this browser; keep them across server
+        // refreshes (live mode does not store them on the server).
+        const withAssessment = {
+          ...remote,
+          ...(local?.assessment ? { assessment: local.assessment } : {}),
+          ...(!remote.photo && local?.photo ? { photo: local.photo } : {}),
+        };
         if (!local || !remote.simulatedLocation || local.simulatedLocation) return withAssessment;
         return {
           ...withAssessment,
@@ -610,6 +636,43 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  // The courier drone flies on the server. Poll it quickly while it is busy, and refresh the
+  // rescue targets whenever it drops a kit so every page sees the delivery.
+  useEffect(() => {
+    if (!demoMode) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let lastSignature = "";
+    const poll = async () => {
+      let busy = false;
+      if (authToken.get()) {
+        try {
+          const next = await fleetService.get();
+          if (cancelled) return;
+          setFleet(next);
+          if (next.available) {
+            busy = next.courier.phase !== "AT_BASE" || next.courier.queued.length > 0;
+            const signature = `${next.courier.phase}|${next.courier.stops
+              .map((stop) => `${stop.supplyMissionId}:${stop.status}`)
+              .join(",")}`;
+            if (signature !== lastSignature) {
+              lastSignature = signature;
+              void hydrateRescueWorkflow().catch(() => undefined);
+            }
+          }
+        } catch {
+          // The API may be restarting; try again on the next tick.
+        }
+      }
+      if (!cancelled) timer = window.setTimeout(poll, busy ? 700 : 2500);
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [demoMode, hydrateRescueWorkflow]);
+
   const advanceAuth = useCallback(() => setAuthStageIndex((i) => Math.min(i + 1, 5)), []);
   const resetAuth = useCallback(() => {
     setAuthStageIndex(3);
@@ -621,16 +684,24 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   const resetDemo = useCallback(async () => {
     await apiRequest("/demo/reset", { method: "POST" });
     resetDemoRandom();
+    // The server forgot every rescue; so must this screen. Rescue IDs come from the tracker and
+    // restart at RESCUE-01 each scan, so a stale entry would otherwise merge into a new person.
+    setVerifiedRescueTargets([]);
+    setRescueTimeline([]);
+    void fleetService
+      .get()
+      .then(setFleet)
+      .catch(() => undefined);
     const snapshot = {
       telemetry: INITIAL_TELEMETRY,
       detections: [...resources.initialDetections],
-      progress: 0.42,
+      leg: INITIAL_LEG,
     };
     demoSnapshot.current = snapshot;
     alertSeq.current = 2042;
     setTelemetry(snapshot.telemetry);
     setDetections(snapshot.detections);
-    setProgress(snapshot.progress);
+    setScoutLeg(snapshot.leg);
     setAlerts([...resources.initialAlerts]);
     setPayloads([...resources.payloads]);
     setMissionState("ACTIVE");
@@ -689,13 +760,15 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     [detections, selectedTargetId],
   );
 
+  const waypoints = useMemo(() => markWaypoints(resources.waypoints, scoutLeg), [scoutLeg]);
+
   const value: MissionContextValue = {
     sourceMode: runtimeConfig.defaultDataMode,
     mission: resources.mission,
     drone: resources.drone,
     operator: resources.operator,
     home: resources.home,
-    waypoints: resources.waypoints,
+    waypoints,
     geofence: resources.geofence,
     noFlyZone: resources.noFlyZone,
     missionHistory: resources.missionHistory,
@@ -720,6 +793,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     dispatchRescueDelivery,
     completeRescueDelivery,
     hydrateRescueWorkflow,
+    fleet,
     payloads,
     authStageIndex,
     advanceAuth,
@@ -731,7 +805,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     cloudConnected,
     setCloudConnected,
     utcTime,
-    progress,
+    scoutLeg,
     connections: demoMode
       ? {
           ...DEMO_CONNECTION_STATUS,

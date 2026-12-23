@@ -29,12 +29,35 @@ const ACRONYMS = new Set([
  */
 export function sentenceCase(text: string) {
   if (text !== text.toUpperCase() || !/[A-Z]/.test(text)) return text;
+  let first = true;
   return text
-    .split(/(\s+|[-·/&])/)
-    .map((word, i) => {
-      if (ACRONYMS.has(word) || /\d/.test(word)) return word;
-      const lower = word.toLowerCase();
-      return i === 0 ? lower.charAt(0).toUpperCase() + lower.slice(1) : lower;
+    .split(/(\s+)/)
+    .map((word) => {
+      if (!/[A-Z]/.test(word)) return word;
+      // Codes and ids such as RESCUE-01, AEGIS-D02 or PX4 keep their case.
+      let out = /\d/.test(word)
+        ? word
+        : word
+            .split(/([-/&·])/)
+            .map((part) => (ACRONYMS.has(part) ? part : part.toLowerCase()))
+            .join("");
+      if (first) {
+        out = out.charAt(0).toUpperCase() + out.slice(1);
+        first = false;
+      }
+      return out;
     })
     .join("");
+}
+
+/** Status codes for people: "IN_PROGRESS" -> "In progress", "AT_BASE" -> "At base". */
+export function humanize(code: string) {
+  return sentenceCase(code.replaceAll("_", " "));
+}
+
+/** "Rahul Desai" -> "RD"; falls back to "?" for an empty name. */
+export function initials(name: string | undefined) {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  return ((parts[0]![0] ?? "") + (parts.length > 1 ? (parts.at(-1)![0] ?? "") : "")).toUpperCase();
 }

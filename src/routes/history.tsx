@@ -1,12 +1,21 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import type { MissionRecord } from "@/lib/mission-types";
 import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
 import { useMission } from "@/lib/mission-store";
 import { selectMissionRecord } from "@/domain/mission/selectors";
 import { FlightReplay } from "@/components/aegis/flight-replay";
-import { cn } from "@/lib/utils";
+import { cn, humanize, sentenceCase } from "@/lib/utils";
 import { Clock, Download, Route as RouteIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { PersonAvatar } from "@/components/aegis/person";
+import {
+  TONE_TEXT,
+  needLabel,
+  peopleInOrder,
+  personStatus,
+  personTone,
+} from "@/components/aegis/person-status";
 import { runtimeConfig } from "@/config/runtime";
 import { missionService, type ApiMission } from "@/services/api/mission-service";
 import { apiDownload } from "@/services/api/api-client";
@@ -14,13 +23,13 @@ import { apiDownload } from "@/services/api/api-client";
 export const Route = createFileRoute("/history")({
   head: () => ({
     meta: [
-      { title: "Mission History — AeroGuard" },
+      { title: "Mission history — AeroGuard" },
       {
         name: "description",
         content:
           "Archive of completed drone sorties with flight-path replay, event timelines and exportable mission reports.",
       },
-      { property: "og:title", content: "Mission History — AeroGuard" },
+      { property: "og:title", content: "Mission history — AeroGuard" },
       {
         property: "og:description",
         content: "Replay past autonomous drone missions with full event timelines.",
@@ -39,7 +48,9 @@ function HistoryPage() {
     alerts,
     verifiedRescueTargets,
     waypoints,
+    fleet,
   } = useMission();
+  const people = useMemo(() => peopleInOrder(verifiedRescueTargets).all, [verifiedRescueTargets]);
   // The mission flying now is listed first, built from live state, so its report is exportable.
   const missionHistory = useMemo<MissionRecord[]>(
     () => [
@@ -70,21 +81,21 @@ function HistoryPage() {
 
   if (runtimeConfig.defaultDataMode === "live")
     return (
-      <div className="space-y-3">
+      <div className="space-y-4">
         <header>
-          <h1 className="font-display text-[28px] font-bold">Mission History</h1>
-          <p className="text-xs text-muted-foreground">
-            Authoritative MySQL mission lifecycle records
+          <h1 className="text-2xl font-semibold tracking-tight">Mission history</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Every mission recorded by the server, with who approved it and when.
           </p>
         </header>
         <Panel
-          title="LIVE MISSION RECORDS"
-          eyebrow={`${liveMissions.length} records`}
+          title="Mission records"
+          eyebrow={`${liveMissions.length} ${liveMissions.length === 1 ? "record" : "records"}`}
           bodyClassName="overflow-x-auto"
         >
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-sm">
             <thead>
-              <tr>
+              <tr className="text-xs text-muted-foreground">
                 {[
                   "Mission",
                   "Alert",
@@ -96,7 +107,7 @@ function HistoryPage() {
                   "Started",
                   "Completed",
                 ].map((label) => (
-                  <th key={label} className="p-3">
+                  <th key={label} scope="col" className="p-3 font-medium">
                     {label}
                   </th>
                 ))}
@@ -109,7 +120,7 @@ function HistoryPage() {
                   <td className="p-3">{mission.alertId ?? "—"}</td>
                   <td className="p-3">{mission.type}</td>
                   <td className="p-3">{mission.assignedTo ?? "Unassigned"}</td>
-                  <td className="p-3">{mission.status}</td>
+                  <td className="p-3">{humanize(mission.status)}</td>
                   <td className="p-3">{mission.createdAt ?? "—"}</td>
                   <td className="p-3">{mission.authorizedAt ?? "—"}</td>
                   <td className="p-3">{mission.startedAt ?? "—"}</td>
@@ -123,22 +134,49 @@ function HistoryPage() {
     );
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <div>
-        <h1 className="font-display text-[28px] font-bold leading-tight">Mission History</h1>
-        <p className="text-[12px] text-muted-foreground">
-          Post-flight analysis and replay of archived autonomous sorties.
+        <h1 className="text-2xl font-semibold tracking-tight">Mission history</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Replay each flight, read its decisions in order and export the report.
         </p>
       </div>
 
+      {people.length > 0 && (
+        <Panel title="People in this mission" eyebrow={mission.id} bodyClassName="p-4">
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {people.map((person) => (
+              <li key={person.id}>
+                <Link
+                  to="/alerts"
+                  search={{ target: person.id }}
+                  className="flex items-center gap-3 rounded-lg border border-border bg-surface p-3 transition-colors hover:border-primary/40"
+                >
+                  <PersonAvatar target={person} size="md" />
+                  <span className="min-w-0">
+                    <span className="num block text-sm font-medium">{person.id}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {needLabel(person)}
+                    </span>
+                    <span className={cn("block truncate text-xs", TONE_TEXT[personTone(person)])}>
+                      {personStatus(person, fleet)}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
       <Panel
-        title="MISSION ARCHIVE"
-        eyebrow={`${missionHistory.length} records`}
+        title="Missions"
+        eyebrow={`${missionHistory.length} records · older ones are illustrative samples`}
         bodyClassName="overflow-x-auto"
       >
-        <table className="w-full text-left text-[12px]">
+        <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-border text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+            <tr className="border-b border-border text-xs text-muted-foreground">
               {[
                 "Mission",
                 "Date",
@@ -150,7 +188,7 @@ function HistoryPage() {
                 "Payloads",
                 "Status",
               ].map((h) => (
-                <th key={h} className="px-4 py-2 font-semibold">
+                <th key={h} scope="col" className="px-4 py-2.5 font-medium">
                   {h}
                 </th>
               ))}
@@ -174,15 +212,24 @@ function HistoryPage() {
                   m.id === activeId && "bg-primary/8",
                 )}
               >
-                <td className="num px-4 py-2 font-semibold text-primary">{m.id}</td>
-                <td className="num px-4 py-2 text-muted-foreground">{m.date}</td>
-                <td className="px-4 py-2">{m.type}</td>
-                <td className="num px-4 py-2">{m.duration}</td>
-                <td className="num px-4 py-2">{m.distanceKm} km</td>
-                <td className="num px-4 py-2">{m.detections}</td>
-                <td className="num px-4 py-2">{m.alerts}</td>
-                <td className="num px-4 py-2">{m.payloads}</td>
-                <td className="px-4 py-2">
+                <td className="whitespace-nowrap px-4 py-2.5">
+                  <span className="num font-medium text-primary">{m.id}</span>
+                  {m.id !== mission.id && (
+                    <span className="ml-2 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+                      Sample
+                    </span>
+                  )}
+                </td>
+                <td className="num whitespace-nowrap px-4 py-2.5 text-muted-foreground">
+                  {m.date}
+                </td>
+                <td className="px-4 py-2.5">{m.type}</td>
+                <td className="num px-4 py-2.5">{m.duration}</td>
+                <td className="num px-4 py-2.5">{m.distanceKm} km</td>
+                <td className="num px-4 py-2.5">{m.detections}</td>
+                <td className="num px-4 py-2.5">{m.alerts}</td>
+                <td className="num px-4 py-2.5">{m.payloads}</td>
+                <td className="px-4 py-2.5">
                   <StatusBadge
                     tone={
                       m.status === "Completed"
@@ -203,17 +250,17 @@ function HistoryPage() {
 
       {rescueTimeline.length > 0 && (
         <Panel
-          title="CURRENT RESCUE MISSION EVENTS"
-          eyebrow={`${rescueTimeline.length} operator decisions`}
+          title="Decisions in the current mission"
+          eyebrow={`${rescueTimeline.length} recorded ${rescueTimeline.length === 1 ? "step" : "steps"}`}
           bodyClassName="p-4"
         >
           <ol className="relative space-y-3 border-l border-primary/40 pl-4">
             {rescueTimeline.map((event, index) => (
               <li key={`${event.t}-${index}`} className="relative">
                 <span className="absolute -left-[21px] top-1 size-2 rounded-full bg-primary" />
-                <div className="num text-[10px] text-muted-foreground">{event.t}</div>
-                <div className="text-[12px] font-semibold tracking-wide">{event.label}</div>
-                <div className="text-[11px] text-muted-foreground">{event.detail}</div>
+                <div className="num text-xs text-muted-foreground">{event.t}</div>
+                <div className="text-sm font-medium">{sentenceCase(event.label)}</div>
+                <div className="text-sm text-muted-foreground">{event.detail}</div>
               </li>
             ))}
           </ol>
@@ -222,7 +269,7 @@ function HistoryPage() {
 
       <div className="grid gap-3 xl:grid-cols-[1.4fr_1fr]">
         <Panel
-          title="FLIGHT PATH REPLAY"
+          title="Flight path replay"
           eyebrow={active.id}
           action={<RouteIcon className="size-4 text-primary" />}
           bodyClassName="p-0"
@@ -234,25 +281,26 @@ function HistoryPage() {
 
         <div className="grid content-start gap-3">
           <Panel
-            title="MISSION REPORT"
+            title="Mission report"
             eyebrow={active.date}
             action={
-              <button
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() =>
                   void apiDownload(
                     `/missions/${encodeURIComponent(active.id)}/report.csv`,
                     `${active.id}-report.csv`,
                   ).catch(() => setExportError("Report export failed. Please try again."))
                 }
-                className="inline-flex items-center gap-1.5 rounded-sm border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground hover:border-primary/40 hover:text-primary"
               >
-                <Download className="size-3" /> Export
-              </button>
+                <Download /> Export CSV
+              </Button>
             }
             bodyClassName="p-4"
           >
             {exportError && (
-              <p role="alert" className="mb-2 text-[11px] text-destructive">
+              <p role="alert" className="mb-2 text-sm text-destructive">
                 {exportError}
               </p>
             )}
@@ -260,9 +308,9 @@ function HistoryPage() {
             <DataRow label="Type" value={active.type} />
             <DataRow label="Duration" value={active.duration} />
             <DataRow label="Distance flown" value={`${active.distanceKm} km`} />
-            <DataRow label="AI detections" value={String(active.detections)} />
+            <DataRow label="People found" value={String(active.detections)} />
             <DataRow label="Alerts raised" value={String(active.alerts)} tone="warning" />
-            <DataRow label="Payloads delivered" value={String(active.payloads)} tone="success" />
+            <DataRow label="Kits delivered" value={String(active.payloads)} tone="success" />
             <DataRow
               label="Outcome"
               value={active.status}
@@ -277,8 +325,8 @@ function HistoryPage() {
           </Panel>
 
           <Panel
-            title="EVENT TIMELINE"
-            eyebrow="Chronological"
+            title="Event timeline"
+            eyebrow="In order"
             action={<Clock className="size-4 text-muted-foreground" />}
             bodyClassName="p-4"
           >
@@ -286,9 +334,9 @@ function HistoryPage() {
               {active.timeline.map((e, i) => (
                 <li key={i} className="relative">
                   <span className="absolute -left-[21px] top-1 size-2 rounded-full bg-primary" />
-                  <div className="num text-[10px] text-muted-foreground">{e.t}</div>
-                  <div className="text-[12px] font-semibold tracking-wide">{e.label}</div>
-                  <div className="text-[11px] text-muted-foreground">{e.detail}</div>
+                  <div className="num text-xs text-muted-foreground">{e.t}</div>
+                  <div className="text-sm font-medium">{sentenceCase(e.label)}</div>
+                  <div className="text-sm text-muted-foreground">{e.detail}</div>
                 </li>
               ))}
             </ol>

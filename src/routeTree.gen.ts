@@ -16,6 +16,7 @@ import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as ChangePasswordRouteImport } from './routes/change-password'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as DetectionRouteImport } from './routes/detection'
+import { Route as DronesRouteImport } from './routes/drones'
 import { Route as HistoryRouteImport } from './routes/history'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NavigationRouteImport } from './routes/navigation'
@@ -57,6 +58,11 @@ const DashboardRoute = DashboardRouteImport.update({
 const DetectionRoute = DetectionRouteImport.update({
   id: '/detection',
   path: '/detection',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DronesRoute = DronesRouteImport.update({
+  id: '/drones',
+  path: '/drones',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HistoryRoute = HistoryRouteImport.update({
@@ -103,6 +109,7 @@ export interface FileRoutesByFullPath {
   '/change-password': typeof ChangePasswordRoute
   '/dashboard': typeof DashboardRoute
   '/detection': typeof DetectionRoute
+  '/drones': typeof DronesRoute
   '/history': typeof HistoryRoute
   '/login': typeof LoginRoute
   '/navigation': typeof NavigationRoute
@@ -119,6 +126,7 @@ export interface FileRoutesByTo {
   '/change-password': typeof ChangePasswordRoute
   '/dashboard': typeof DashboardRoute
   '/detection': typeof DetectionRoute
+  '/drones': typeof DronesRoute
   '/history': typeof HistoryRoute
   '/login': typeof LoginRoute
   '/navigation': typeof NavigationRoute
@@ -136,6 +144,7 @@ export interface FileRoutesById {
   '/change-password': typeof ChangePasswordRoute
   '/dashboard': typeof DashboardRoute
   '/detection': typeof DetectionRoute
+  '/drones': typeof DronesRoute
   '/history': typeof HistoryRoute
   '/login': typeof LoginRoute
   '/navigation': typeof NavigationRoute
@@ -154,6 +163,7 @@ export interface FileRouteTypes {
     | '/change-password'
     | '/dashboard'
     | '/detection'
+    | '/drones'
     | '/history'
     | '/login'
     | '/navigation'
@@ -170,6 +180,7 @@ export interface FileRouteTypes {
     | '/change-password'
     | '/dashboard'
     | '/detection'
+    | '/drones'
     | '/history'
     | '/login'
     | '/navigation'
@@ -186,6 +197,7 @@ export interface FileRouteTypes {
     | '/change-password'
     | '/dashboard'
     | '/detection'
+    | '/drones'
     | '/history'
     | '/login'
     | '/navigation'
@@ -203,6 +215,7 @@ export interface RootRouteChildren {
   ChangePasswordRoute: typeof ChangePasswordRoute
   DashboardRoute: typeof DashboardRoute
   DetectionRoute: typeof DetectionRoute
+  DronesRoute: typeof DronesRoute
   HistoryRoute: typeof HistoryRoute
   LoginRoute: typeof LoginRoute
   NavigationRoute: typeof NavigationRoute
@@ -261,6 +274,13 @@ declare module '@tanstack/react-router' {
       path: '/detection'
       fullPath: '/detection'
       preLoaderRoute: typeof DetectionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/drones': {
+      id: '/drones'
+      path: '/drones'
+      fullPath: '/drones'
+      preLoaderRoute: typeof DronesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/history': {
@@ -323,6 +343,7 @@ const rootRouteChildren: RootRouteChildren = {
   ChangePasswordRoute: ChangePasswordRoute,
   DashboardRoute: DashboardRoute,
   DetectionRoute: DetectionRoute,
+  DronesRoute: DronesRoute,
   HistoryRoute: HistoryRoute,
   LoginRoute: LoginRoute,
   NavigationRoute: NavigationRoute,

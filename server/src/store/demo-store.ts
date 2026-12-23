@@ -106,10 +106,19 @@ export const demoStore = {
   drones: [
     {
       id: "AEGIS-D01",
-      name: "Aegis One",
+      name: "Aegis Scout",
       model: "SIH Prototype",
       firmware: "AEGIS-FC 4.2.1",
       status: "CONNECTED",
+      role: "SCOUT",
+    },
+    {
+      id: "AEGIS-D02",
+      name: "Aegis Courier",
+      model: "SIH Prototype · 10 kg payload bay",
+      firmware: "AEGIS-FC 4.2.1",
+      status: "CONNECTED",
+      role: "DELIVERY",
     },
   ],
   missions: [initialMission()],

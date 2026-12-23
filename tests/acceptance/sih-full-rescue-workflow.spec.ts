@@ -123,18 +123,19 @@ for (const run of [1, 2, 3]) {
     await page.goto("/detection");
 
     await page.locator('input[type="file"]').setInputFiles(fixture);
-    await expect(page.getByText("MODEL READY", { exact: true })).toBeVisible({ timeout: 150_000 });
-    await expect(page.getByText(/PERSON - \d+(\.\d+)?%/)).toBeVisible();
+    await expect(page.getByText("Model ready", { exact: true })).toBeVisible({ timeout: 150_000 });
+    await expect(page.getByText(/Person · \d+(\.\d+)?% AI confidence/)).toBeVisible();
     await expect(page.getByText(/YOLOv10n/).first()).toBeVisible();
-    await page.getByRole("button", { name: "Capture My Location + Photo" }).click();
-    await expect(page.getByText("DEVICE LOCATION CAPTURED", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Change source" }).click();
+    await page.getByRole("menuitem", { name: /location \+ photo/i }).click();
+    await expect(page.getByText("Your device location", { exact: true })).toBeVisible();
     const ingestResponse = page.waitForResponse(
       (response) =>
         response.url().endsWith("/api/rescue-detections") &&
         response.request().method() === "POST" &&
         response.ok(),
     );
-    await page.getByRole("button", { name: "Confirm Location Marker" }).click();
+    await page.getByRole("button", { name: "Confirm this location" }).click();
     const ingested = (
       (await (await ingestResponse).json()) as {
         data: { id: string; className: string; confidence: number };
@@ -241,8 +242,8 @@ for (const run of [1, 2, 3]) {
     await page.goto("/navigation");
     await page.reload();
     await page.getByRole("button").filter({ hasText: mission.id }).click();
-    await expect(page.getByText("SIMULATOR DRONE", { exact: true })).toBeVisible();
-    await expect(page.getByText("AWAITING TELEMETRY", { exact: true })).toBeVisible();
+    await expect(page.getByText("Simulator drone", { exact: true })).toBeVisible();
+    await expect(page.getByText("Waiting for telemetry", { exact: true })).toBeVisible();
     const dispatch = await call(
       "post",
       `/api/missions/${mission.id}/dispatch`,
@@ -250,7 +251,7 @@ for (const run of [1, 2, 3]) {
       {},
     );
     expect(dispatch.command.status).toBe("ACKNOWLEDGED");
-    await expect(page.getByText("CONNECTED", { exact: true }).first()).toBeVisible({
+    await expect(page.getByText("Connected", { exact: true }).first()).toBeVisible({
       timeout: 10_000,
     });
     await expect(page.getByText(/Flight: (NAVIGATING|HOVERING|TARGET_REACHED)/)).toBeVisible();
@@ -297,15 +298,15 @@ for (const run of [1, 2, 3]) {
     const resolvedBeforeRestart = await call("get", `/api/alerts/${alert.id}`, operator.token);
     expect(resolvedBeforeRestart.status).toBe("RESOLVED");
 
-    await expect(page.getByText("LIVE MODE", { exact: true }).first()).toBeVisible();
+    await expect(
+      page.getByText(/^(Live drone link|Waiting for drone link)$/).first(),
+    ).toBeVisible();
     await stopBackend();
-    await expect(page.getByText("LIVE TELEMETRY UNAVAILABLE", { exact: true }).first()).toBeVisible(
-      {
-        timeout: 15_000,
-      },
-    );
+    await expect(page.getByText("Waiting for drone link", { exact: true }).first()).toBeVisible({
+      timeout: 15_000,
+    });
     await startBackend();
-    await expect(page.getByText("LIVE MODE", { exact: true }).first()).toBeVisible({
+    await expect(page.getByText(/^(Live drone link|Waiting for drone link)$/).first()).toBeVisible({
       timeout: 20_000,
     });
 

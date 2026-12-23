@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Presentation, X } from "lucide-react";
 import { useMission } from "@/lib/mission-store";
 import { useAuth } from "@/lib/auth-context";
+import { useViewSettings } from "@/lib/view-settings";
 import { alertService } from "@/services/api/alert-service";
 import {
   findRescueAlert,
@@ -13,6 +14,7 @@ import {
 import {
   PRESENT_DETECT_EVENT,
   PRESENT_DETECT_FAILED_EVENT,
+  PRESENT_AUTOSTART_KEY,
   PRESENT_DETECTED_EVENT,
 } from "@/lib/presenter-bus";
 import { cn } from "@/lib/utils";
@@ -26,12 +28,12 @@ const STEPS: { title: string; caption: (facts: StepFacts) => string }[] = [
   {
     title: "Mission briefing",
     caption: () =>
-      "Drone AEGIS-D01 is surveying a flooded river. The console shows live telemetry, the map, and anyone who needs help.",
+      "Two drones work as a team. Scout AEGIS-D01 flies the search route, its camera sweeping the ground ahead; courier AEGIS-D02 waits at base with the rescue kits.",
   },
   {
     title: "AI scans the drone video",
     caption: () =>
-      "An on-device YOLOv10 model analyses the flood footage frame by frame, inside the browser. No internet or cloud GPU is needed.",
+      "The scout's video is analysed frame by frame by an on-device YOLOv10 model, inside the browser. It turns every person it sees into a GPS position. No internet or cloud GPU is needed.",
   },
   {
     title: "Needs assessment and human verification",
@@ -46,7 +48,7 @@ const STEPS: { title: string; caption: (facts: StepFacts) => string }[] = [
   {
     title: "Supply missions",
     caption: ({ people, kitsKg }) =>
-      `Each person gets the kit the AI suggested: ${people} ${people === 1 ? "kit" : "kits"}, ${kitsKg} kg of the drone's 10 kg capacity.`,
+      `Each person gets the kit the AI suggested: ${people} ${people === 1 ? "kit" : "kits"}, ${kitsKg} kg of the courier's 10 kg payload bay, so one sortie can reach everyone.`,
   },
   {
     title: "Human-in-the-loop authorization",
@@ -54,14 +56,14 @@ const STEPS: { title: string; caption: (facts: StepFacts) => string }[] = [
       "Murky flood video keeps AI confidence below 90%, so the commander must write why each delivery is justified. The server enforces it and logs it.",
   },
   {
-    title: "Dispatch",
+    title: "Scout hands off to the courier",
     caption: () =>
-      "The drone flies its geofenced corridor to the people. Ground responders see the ETA on their phones.",
+      "Courier AEGIS-D02 loads the kits and flies the shortest route through every GPS drop point, releasing each kit from 15 m. Ground responders see its ETA on their phones.",
   },
   {
     title: "Delivery confirmed",
     caption: ({ people }) =>
-      `Supplies have reached ${people === 1 ? "the person" : `all ${people} people`}.`,
+      `Kits dropped to ${people === 1 ? "the person" : `all ${people} people`}. The courier flies home for the next sortie while the scout keeps searching.`,
   },
   {
     title: "Audit trail",
@@ -99,7 +101,13 @@ export function usePresenter() {
 export function PresenterProvider({ children }: { children: ReactNode }) {
   const mission = useMission();
   const { user } = useAuth();
+  const { presenting, setPresenting } = useViewSettings();
   const navigate = useNavigate();
+  // Present switches presentation mode on; closing the demo switches it back off, unless the
+  // presenter had already turned it on themselves.
+  const turnedOnPresenting = useRef(false);
+  const presentingRef = useRef(presenting);
+  presentingRef.current = presenting;
   const missionRef = useRef(mission);
   missionRef.current = mission;
   const runId = useRef(0);
@@ -120,10 +128,18 @@ export function PresenterProvider({ children }: { children: ReactNode }) {
     setRunning(false);
     setFinished(false);
     setMessage(undefined);
-  }, []);
+    if (turnedOnPresenting.current) {
+      turnedOnPresenting.current = false;
+      setPresenting(false);
+    }
+  }, [setPresenting]);
 
   const start = useCallback(() => {
     if (unavailableReason || !user) return;
+    if (!presentingRef.current) {
+      turnedOnPresenting.current = true;
+      setPresenting(true);
+    }
     const id = ++runId.current;
     const alive = () => {
       if (runId.current !== id) throw new Cancelled();
@@ -156,8 +172,8 @@ export function PresenterProvider({ children }: { children: ReactNode }) {
         show(0);
         await missionRef.current.resetDemo();
         window.sessionStorage.removeItem(REVIEWED_KEY);
-        await navigate({ to: "/dashboard" });
-        await wait(5000);
+        await navigate({ to: "/navigation" });
+        await wait(8000);
 
         show(1);
         await navigate({ to: "/detection" });
@@ -181,8 +197,12 @@ export function PresenterProvider({ children }: { children: ReactNode }) {
         setFacts((current) => ({ ...current, people: found }));
 
         show(2);
+        // Count only people still waiting: a finished rescue must not stand in for a new one.
         await waitFor(
-          () => (missionRef.current.verifiedRescueTargets.length >= found ? true : undefined),
+          () =>
+            openRescueTargets(missionRef.current.verifiedRescueTargets).length >= found
+              ? true
+              : undefined,
           30_000,
           "the confirmed people",
         );
@@ -251,14 +271,34 @@ export function PresenterProvider({ children }: { children: ReactNode }) {
           await wait(400);
         }
         await navigate({ to: "/dashboard" });
-        await wait(6000);
+        await wait(800);
 
-        show(7);
-        for (const target of targets) {
-          await missionRef.current.completeRescueDelivery(target.id);
-          await wait(1200);
+        if (missionRef.current.fleet?.available) {
+          // The courier flies on the server and drops each kit itself; watch it happen.
+          const ids = new Set(targets.map((t) => t.id));
+          await waitFor(
+            () => {
+              const mine = missionRef.current.verifiedRescueTargets.filter((t) => ids.has(t.id));
+              return mine.length === ids.size && mine.every((t) => t.status === "DELIVERED")
+                ? true
+                : undefined;
+            },
+            180_000,
+            "the courier drone to deliver every kit",
+          );
+          // Both drones on one page: the courier flying home, the drops it made, the scout searching.
+          show(7);
+          await navigate({ to: "/drones" });
+          await wait(6000);
+        } else {
+          await wait(6000);
+          show(7);
+          for (const target of targets) {
+            await missionRef.current.completeRescueDelivery(target.id);
+            await wait(1200);
+          }
+          await wait(4500);
         }
-        await wait(4500);
 
         show(8);
         await navigate({ to: "/history" });
@@ -269,10 +309,18 @@ export function PresenterProvider({ children }: { children: ReactNode }) {
         setMessage(error instanceof Error ? error.message : "The guided demo stopped.");
       }
     })();
-  }, [navigate, unavailableReason, user]);
+  }, [navigate, setPresenting, unavailableReason, user]);
 
   // Leaving the console (logout) cancels a running demo.
   useEffect(() => () => void (runId.current += 1), []);
+
+  // Arriving from the landing page's "Start guided demo".
+  useEffect(() => {
+    if (unavailableReason || !user) return;
+    if (window.sessionStorage.getItem(PRESENT_AUTOSTART_KEY) !== "1") return;
+    window.sessionStorage.removeItem(PRESENT_AUTOSTART_KEY);
+    start();
+  }, [start, unavailableReason, user]);
 
   return (
     <PresenterContext.Provider value={{ running, unavailableReason, start, stop }}>
@@ -307,24 +355,33 @@ function PresenterCaption({
   onReplay: () => void;
 }) {
   const current = STEPS[step]!;
+  const onFlightView = useRouterState({
+    select: (state) => state.location.pathname === "/navigation",
+  });
   return (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-auto fixed bottom-14 left-1/2 z-[60] w-[min(680px,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-primary/40 bg-background/95 p-4 shadow-2xl backdrop-blur-md"
+      className={cn(
+        "pointer-events-auto fixed z-[60] rounded-xl border border-border bg-card p-4 shadow-[var(--shadow-float)]",
+        // The flight view keeps the drone in the middle and its instruments along the bottom.
+        onFlightView
+          ? "left-4 top-20 w-[min(24rem,calc(100vw-2rem))]"
+          : "bottom-4 left-1/2 w-[min(38rem,calc(100vw-2rem))] -translate-x-1/2",
+      )}
     >
       <div className="flex items-start gap-3">
         <div className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
           <Presentation className="size-5" />
         </div>
         <div key={step} className="animate-enter min-w-0 flex-1">
-          <div className="text-[12px] font-semibold text-primary">
+          <div className="text-xs font-semibold text-primary">
             Guided demo · step {step + 1} of {STEPS.length}
           </div>
-          <div className="font-display text-lg font-bold leading-snug">
+          <div className="text-lg font-bold leading-snug">
             {finished ? "That's the full rescue, end to end" : current.title}
           </div>
-          <p className="text-[14px] text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {message ? (
               <span className="text-destructive">{message}</span>
             ) : finished ? (
@@ -357,7 +414,7 @@ function PresenterCaption({
           <button
             type="button"
             onClick={onReplay}
-            className="ml-3 rounded-md bg-primary px-3 py-1 text-[12px] font-semibold text-primary-foreground hover:bg-primary/90"
+            className="ml-3 h-8 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
           >
             Run again
           </button>
@@ -367,7 +424,7 @@ function PresenterCaption({
   );
 }
 
-/** "Present" button for the footer and the idle dashboard. */
+/** "Present" button: runs the guided demo in presentation mode. */
 export function PresentButton({ className }: { className?: string }) {
   const { running, unavailableReason, start } = usePresenter();
   if (unavailableReason) return null;
@@ -378,11 +435,11 @@ export function PresentButton({ className }: { className?: string }) {
       disabled={running}
       title="Run the whole rescue automatically, with captions"
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50",
+        "inline-flex items-center justify-center gap-1.5 rounded-md border border-primary/40 px-3 py-1 font-semibold text-primary transition-colors hover:bg-primary/10 disabled:opacity-50",
         className,
       )}
     >
-      <Presentation className="size-3.5" /> {running ? "Presenting…" : "Present"}
+      <Presentation className="size-4" /> {running ? "Presenting…" : "Present"}
     </button>
   );
 }

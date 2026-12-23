@@ -209,8 +209,8 @@ function AdminDashboard() {
             className="size-10 rounded-md object-cover"
           />
           <div>
-            <div className="font-display font-bold">ADMINISTRATION</div>
-            <div className="text-[10px] text-muted-foreground">AEROGUARD</div>
+            <div className="font-semibold">Administration</div>
+            <div className="text-xs text-muted-foreground">AeroGuard</div>
           </div>
         </div>
         <nav className="space-y-1 text-sm">
@@ -270,7 +270,7 @@ function AdminDashboard() {
           {Object.entries(counts).map(([label, value]) => (
             <div key={label} className="rounded border border-border bg-card p-4">
               <div className="text-2xl font-bold text-primary">{value}</div>
-              <div className="text-xs uppercase text-muted-foreground">{label}</div>
+              <div className="text-xs text-muted-foreground">{label}</div>
             </div>
           ))}
         </section>
@@ -309,7 +309,7 @@ function AdminDashboard() {
               className="rounded border border-border bg-background p-2 text-sm"
             />
             <button className="rounded border border-primary/50 bg-primary/10 text-sm font-bold text-primary">
-              + CREATE USER
+              Create user
             </button>
           </form>
           <div className="mb-4 flex flex-wrap gap-2" aria-label="Filter users">
@@ -346,7 +346,7 @@ function AdminDashboard() {
                   <tr key={account.id} className="border-b border-border/60">
                     <td className="p-2 font-semibold">{account.displayName}</td>
                     <td className="p-2">{account.email}</td>
-                    <td className="p-2 uppercase">{account.role}</td>
+                    <td className="p-2">{account.role}</td>
                     <td className="p-2">{account.emailVerifiedAt ? "✓ VERIFIED" : "PENDING"}</td>
                     <td className="p-2">{account.status}</td>
                     <td className="p-2">
@@ -478,7 +478,7 @@ function AdminDashboard() {
                 {detections.map((detection) => (
                   <tr key={detection.id} className="border-b border-border/60">
                     <td className="p-2">{detection.trackId ?? detection.id}</td>
-                    <td className="p-2 uppercase">{detection.class}</td>
+                    <td className="p-2">{detection.class}</td>
                     <td className="p-2">{(detection.confidence * 100).toFixed(1)}%</td>
                     <td className="p-2">{detection.status}</td>
                     <td className="p-2">{detection.modelName ?? "Unknown"}</td>

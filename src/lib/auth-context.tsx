@@ -18,7 +18,8 @@ interface AuthContextValue {
   authenticated: boolean;
   ready: boolean;
   login(email: string, password: string): Promise<AuthUser>;
-  demoLogin(): Promise<AuthUser>;
+  /** Demo mode only. Without a role the server signs in its first demo user (the operator). */
+  demoLogin(role?: "observer" | "operator" | "commander"): Promise<AuthUser>;
   logout(): Promise<void>;
 }
 
@@ -84,8 +85,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         save(next);
         return next;
       },
-      async demoLogin() {
-        const next = await authService.demoLogin();
+      async demoLogin(role) {
+        const next = await authService.demoLogin(role);
         save(next);
         return next;
       },

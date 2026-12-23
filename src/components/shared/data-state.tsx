@@ -12,7 +12,7 @@ export function DataState({
 }) {
   return (
     <div className="grid h-full min-h-32 place-items-center p-6 text-center">
-      <div className="max-w-sm text-[12px] text-muted-foreground">
+      <div className="max-w-sm text-xs text-muted-foreground">
         {state === "loading" ? (
           <LoaderCircle className="mx-auto mb-2 size-5 animate-spin text-primary" />
         ) : (

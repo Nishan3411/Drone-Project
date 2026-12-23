@@ -5,6 +5,7 @@ import { z } from "zod";
 import { env } from "../config/env";
 import { authenticate, requireMissionAccess, requireRole } from "../middleware/auth";
 import { appendEvent, demoStore, resetDemoStore } from "../store/demo-store";
+import { enqueueDelivery, fleetSnapshot, resetFleet } from "../services/delivery-fleet";
 import { authorizationExpiresAt, authorizationRequestSchema } from "../services/payload-safety";
 import { validatedAiAdapter } from "../services/ai-adapter";
 import { validateRoute } from "../services/geofence";
@@ -1121,6 +1122,24 @@ const rescueLocationSchema = z.object({
   operatorConfirmed: z.boolean(),
 });
 
+const rescueSnapshotSchema = z
+  .string()
+  .max(120_000)
+  .regex(
+    /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/,
+    "Snapshot must be an image data URL",
+  );
+
+const rescueAssessmentSchema = z.object({
+  situation: z.enum(["in_water", "lying_down", "stranded", "on_dry_ground"]),
+  label: z.string().min(1).max(120),
+  payloadKind: z.enum(["food", "medicine", "rescue_kit"]),
+  priority: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  groupSize: z.number().int().min(1).max(50),
+  waterFraction: z.number().min(0).max(1),
+  reasons: z.array(z.string().max(200)).max(8),
+});
+
 export const rescueDetectionSchema = z.object({
   missionId: z.string().min(1),
   location: rescueLocationSchema,
@@ -1221,11 +1240,15 @@ apiRouter.post(
   "/rescue-detections/:id/verify",
   requireRole("operator", "commander"),
   async (req, res) => {
-    const { decision, location, reason } = z
+    const { decision, location, reason, snapshot, assessment } = z
       .object({
         decision: z.enum(["confirmed_person", "needs_inspection", "false_detection"]),
         location: rescueLocationSchema.optional(),
         reason: z.string().max(500).optional(),
+        // Small JPEG of the confirmed person cropped from the drone frame, for responders.
+        snapshot: rescueSnapshotSchema.optional(),
+        // What the AI suggested the person needs, worked out in the operator's browser.
+        assessment: rescueAssessmentSchema.optional(),
       })
       .parse(req.body);
     const detection =
@@ -1257,6 +1280,14 @@ apiRouter.post(
         },
       });
     const decidedAt = new Date().toISOString();
+    // Demo mode keeps the snapshot and needs assessment with the detection so every screen
+    // (dashboard, rescue board, responder phone) can show them. Live persistence does not store
+    // images yet, so there they stay in the operator's browser.
+    if (env.DATA_MODE !== "live" && decision === "confirmed_person")
+      Object.assign(detection, {
+        ...(snapshot ? { snapshot } : {}),
+        ...(assessment ? { assessment } : {}),
+      });
     Object.assign(detection, {
       status: decision,
       decidedBy: req.actor!.id,
@@ -1463,6 +1494,19 @@ apiRouter.get("/missions/:id/rescue-targets", async (req, res) => {
         payloadId: supply?.payloadId,
         supplyMissionId: supply?.id,
         commandId: supply?.commandId,
+        // Same fields the live repository returns, so timers and "latest delivery" work in demo.
+        payloadName: supply?.payloadName,
+        quantity: supply?.quantity,
+        unitWeightKg: supply?.unitWeightKg,
+        totalWeightKg: supply?.totalWeightKg,
+        capacityKg: supply?.capacityKg,
+        authorizedAt: supply?.authorizedAt,
+        authorizationExpiresAt: supply?.authorizationExpiresAt,
+        dispatchedAt: supply?.dispatchedAt,
+        deliveredAt: supply?.deliveredAt,
+        failureReason: supply?.failureReason,
+        photo: detection.snapshot,
+        assessment: detection.assessment,
       };
     });
   res.json({ data: targets });
@@ -1639,6 +1683,8 @@ async function transitionSupplyMission(req: Request, res: Response, to: SupplyMi
           failureReason: options.failureReason ?? "Simulated delivery failed",
         });
       appendEvent(String(mission.missionId), `SUPPLY_MISSION_${to}`, mission, actorId);
+      // The scout found the person; the courier drone now carries the kit to that location.
+      if (to === "DISPATCHED") enqueueDelivery(id, req.app.get("io") as Server | undefined);
       result = mission;
     }
   } catch (error) {
@@ -1668,6 +1714,18 @@ async function transitionSupplyMission(req: Request, res: Response, to: SupplyMi
     .emit("supply:mission", { type: `SUPPLY_MISSION_${to}`, data: result });
   return res.json({ data: result });
 }
+
+/** Scout + courier fleet. Only demo mode simulates the courier; live mode uses the drone runtime. */
+apiRouter.get("/fleet", (_req, res) => {
+  if (env.DATA_MODE !== "demo")
+    return res.json({
+      data: {
+        available: false,
+        reason: "The two-drone courier simulation runs in demo mode only.",
+      },
+    });
+  res.json({ data: fleetSnapshot() });
+});
 
 apiRouter.post("/rescue-supply-missions/:id/authorize", requireRole("commander"), (req, res) =>
   transitionSupplyMission(req, res, "AUTHORIZED"),
@@ -2055,6 +2113,7 @@ apiRouter.post("/demo/reset", requireRole("commander"), (req, res) => {
       .status(409)
       .json({ error: { code: "DEMO_ONLY", message: "Demo controls are disabled in live mode" } });
   resetDemoStore();
+  resetFleet();
   demoStore.auditEvents.unshift({
     id: randomUUID(),
     userId: req.actor!.id,

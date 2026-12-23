@@ -144,9 +144,9 @@ export function FlightReplay({
         />
       </svg>
 
-      {eventMarks.map((event) => (
+      {eventMarks.map((event, index) => (
         <div
-          key={`${event.t}-${event.label}`}
+          key={`${event.t}-${event.label}-${index}`}
           title={`${event.t} · ${event.label}`}
           className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 transition-colors"
           style={{
@@ -180,9 +180,9 @@ export function FlightReplay({
           className="animate-[alert-in_250ms_ease-out] absolute left-3 top-3 z-[3] max-w-[70%] rounded-md border border-border bg-background/90 px-3 py-2 shadow-lg backdrop-blur-sm"
           aria-live="polite"
         >
-          <div className="num text-[11px] text-muted-foreground">{current.t}</div>
-          <div className="text-[13px] font-semibold">{current.label}</div>
-          <div className="text-[12px] text-muted-foreground">{current.detail}</div>
+          <div className="num text-xs text-muted-foreground">{current.t}</div>
+          <div className="text-xs font-semibold">{current.label}</div>
+          <div className="text-xs text-muted-foreground">{current.detail}</div>
         </div>
       )}
 
@@ -221,7 +221,7 @@ export function FlightReplay({
           aria-label="Replay position"
           className="h-1 flex-1 cursor-pointer accent-[var(--primary)]"
         />
-        <span className="num w-16 shrink-0 text-right text-[12px] text-foreground">
+        <span className="num w-16 shrink-0 text-right text-xs text-foreground">
           {km.toFixed(2)} km
         </span>
       </div>

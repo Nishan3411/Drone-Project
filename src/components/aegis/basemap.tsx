@@ -26,11 +26,11 @@ export function Basemap({
         alt=""
         aria-hidden
         draggable={false}
-        className="pointer-events-none absolute max-w-none select-none transition-all duration-500 ease-out"
+        className="map-basemap pointer-events-none absolute max-w-none select-none transition-all duration-500 ease-out"
         style={style}
       />
       <span
-        className={`pointer-events-none absolute z-[1] ${attributionClassName} rounded-sm bg-background/70 px-1 text-[9px] text-muted-foreground`}
+        className={`pointer-events-none absolute z-[1] ${attributionClassName} rounded-sm bg-card/80 px-1 text-xs text-muted-foreground`}
       >
         © OpenStreetMap contributors
       </span>

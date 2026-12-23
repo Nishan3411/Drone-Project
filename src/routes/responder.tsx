@@ -13,13 +13,24 @@ import { useMission } from "@/lib/mission-store";
 import { useAuth } from "@/lib/auth-context";
 import { deriveRescueWorkflow } from "@/domain/mission/rescue-workflow";
 import { bearingDegrees, distanceMeters } from "@/lib/geo";
+import type { FleetState } from "@/services/api/fleet-service";
+import type { VerifiedRescueTarget } from "@/lib/mission-types";
 import { cn } from "@/lib/utils";
 import { rescueDetectionService } from "@/services/api/rescue-detection-service";
+import { PersonAvatar } from "@/components/aegis/person";
+import {
+  TONE_TEXT,
+  needIcon,
+  needLabel,
+  peopleInOrder,
+  personStatus,
+  personTone,
+} from "@/components/aegis/person-status";
 
 export const Route = createFileRoute("/responder")({
   head: () => ({
     meta: [
-      { title: "Field Responder — AeroGuard" },
+      { title: "Field responder — AeroGuard" },
       {
         name: "description",
         content:
@@ -40,7 +51,8 @@ function formatDistance(m: number) {
 
 /** What the person on the ground needs: where to go, how far, and when supplies arrive. */
 function ResponderPage() {
-  const { verifiedRescueTargets, alerts, telemetry, home, hydrateRescueWorkflow } = useMission();
+  const { verifiedRescueTargets, alerts, telemetry, home, hydrateRescueWorkflow, fleet } =
+    useMission();
   // A responder's phone is a separate device: pull rescue state from the server and keep it fresh.
   useEffect(() => {
     const refresh = () => void hydrateRescueWorkflow().catch(() => undefined);
@@ -49,10 +61,14 @@ function ResponderPage() {
     return () => window.clearInterval(id);
   }, [hydrateRescueWorkflow]);
   const { user } = useAuth();
-  const { target } = useMemo(
+  const { target: active } = useMemo(
     () => deriveRescueWorkflow(verifiedRescueTargets, alerts),
     [alerts, verifiedRescueTargets],
   );
+  // Everyone still waiting, then whoever was helped: a responder can pick any of them.
+  const people = useMemo(() => peopleInOrder(verifiedRescueTargets).all, [verifiedRescueTargets]);
+  const [chosenId, setChosenId] = useState<string>();
+  const target = people.find((person) => person.id === chosenId) ?? active;
   const [me, setMe] = useState<{ lat: number; lng: number; accuracy: number }>();
   const [geoError, setGeoError] = useState<string>();
   const [watching, setWatching] = useState(false);
@@ -109,6 +125,28 @@ function ResponderPage() {
         </div>
       </header>
 
+      {people.length > 1 && (
+        <nav aria-label="People to reach" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
+          {people.map((person) => (
+            <button
+              key={person.id}
+              type="button"
+              aria-pressed={person.id === target?.id}
+              onClick={() => setChosenId(person.id)}
+              className={cn(
+                "flex shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-sm transition-colors",
+                person.id === target?.id
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <PersonAvatar target={person} size="sm" />
+              <span className="num font-medium">{person.id}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+
       {!target ? (
         <section className="panel grid place-items-center gap-2 px-6 py-14 text-center">
           <User className="size-10 text-muted-foreground" />
@@ -123,6 +161,7 @@ function ResponderPage() {
           origin={origin}
           originLabel={originLabel}
           telemetry={telemetry}
+          fleet={fleet}
           reached={reached}
           sending={sending}
           onReached={() => {
@@ -163,16 +202,25 @@ function ResponderPage() {
   );
 }
 
+const HEADLINE = {
+  danger: "Needs help now",
+  courier: "Supplies on the way",
+  helped: "Supplies delivered: go to the person",
+  stopped: "Rescue stopped",
+} as const;
+
 function ResponderTarget({
   target,
   origin,
   originLabel,
   telemetry,
+  fleet,
   reached,
   sending,
   onReached,
 }: {
-  target: NonNullable<ReturnType<typeof deriveRescueWorkflow>["target"]>;
+  fleet: FleetState | null;
+  target: VerifiedRescueTarget;
   origin: { lat: number; lng: number };
   originLabel: string;
   telemetry: { lat: number; lng: number; speed: number };
@@ -184,21 +232,36 @@ function ResponderTarget({
   const bearing = bearingDegrees(origin, target);
   const droneDistance = distanceMeters(telemetry, target);
   const dispatched = target.status === "DISPATCHED";
-  const delivered = target.status === "DELIVERED";
   const etaMin = dispatched && telemetry.speed > 0.5 ? droneDistance / telemetry.speed / 60 : null;
+  const tone = personTone(target);
+  const NeedIcon = needIcon(target);
+  const groupSize = target.assessment?.groupSize ?? 1;
 
   return (
     <>
-      <section className="panel border-l-4 border-l-destructive px-4 py-3">
-        <div className="text-xs font-bold text-destructive">
-          {delivered ? "Supplies delivered — go to the person" : "Person needs help"}
-        </div>
-        <div className="font-display text-2xl font-bold">{target.id}</div>
-        <div className="num text-sm text-muted-foreground">
-          {target.lat.toFixed(5)}, {target.lng.toFixed(5)}
-          {target.simulatedLocation ? " (simulated)" : ""}
+      <section className="panel flex items-center gap-4 px-4 py-4">
+        <PersonAvatar target={target} size="xl" />
+        <div className="min-w-0">
+          <div className={cn("text-sm font-semibold", TONE_TEXT[tone])}>{HEADLINE[tone]}</div>
+          <div className="num text-2xl font-semibold leading-tight">{target.id}</div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-sm">
+            <NeedIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="truncate">
+              {needLabel(target)}
+              {groupSize > 1 ? ` · ${groupSize} people together` : ""}
+            </span>
+          </div>
+          <div className="num mt-0.5 text-xs text-muted-foreground">
+            {target.lat.toFixed(5)}, {target.lng.toFixed(5)}
+            {target.simulatedLocation ? " (simulated)" : ""}
+          </div>
         </div>
       </section>
+      {target.photo && (
+        <p className="-mt-1 px-1 text-xs text-muted-foreground">
+          Photo cropped from the scout drone&apos;s video when the operator confirmed this person.
+        </p>
+      )}
 
       <section className="panel flex flex-col items-center gap-2 px-4 py-6" aria-label="Direction">
         <div className="relative grid size-52 place-items-center rounded-full border border-border bg-surface">
@@ -243,15 +306,9 @@ function ResponderTarget({
             <Plane className="size-3.5" /> Supply drone
           </div>
           <div className="text-base font-semibold">
-            {delivered
-              ? "Delivered"
-              : dispatched
-                ? etaMin !== null
-                  ? `Arriving in ${etaMin.toFixed(1)} min`
-                  : "En route"
-                : target.status === "AUTHORIZED"
-                  ? "Ready to launch"
-                  : "Not dispatched yet"}
+            {dispatched && !fleet?.available && etaMin !== null
+              ? `Arriving in ${etaMin.toFixed(1)} min`
+              : personStatus(target, fleet)}
           </div>
         </div>
         <div>
@@ -274,7 +331,7 @@ function ResponderTarget({
           "inline-flex items-center justify-center gap-2 rounded-lg py-4 text-lg font-bold",
           reached
             ? "border border-success/50 bg-success/10 text-success"
-            : "bg-success text-background hover:bg-success/90",
+            : "bg-success text-success-foreground hover:bg-success/90",
         )}
       >
         <CheckCircle2 className="size-6" />

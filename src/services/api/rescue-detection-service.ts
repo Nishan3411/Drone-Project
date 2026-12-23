@@ -1,3 +1,4 @@
+import type { NeedsAssessment } from "@/features/rescue-detection/needs-assessment";
 import { apiRequest } from "./api-client";
 import type { RescueDetection, VerificationStatus } from "@/features/rescue-detection/types";
 import type { RescueLocation } from "@/lib/mission-types";
@@ -14,10 +15,21 @@ export const rescueDetectionService = {
     decision: Exclude<VerificationStatus, "awaiting_verification">,
     location?: RescueLocation,
     reason?: string,
+    /** Snapshot of the confirmed person and the AI's needs assessment, shown to responders. */
+    extras?: { snapshot?: string | undefined; assessment?: NeedsAssessment | undefined },
   ) {
     return apiRequest<{ data: { alert?: unknown; detection: unknown } }>(
       `/rescue-detections/${encodeURIComponent(detectionId)}/verify`,
-      { method: "POST", body: JSON.stringify({ decision, location, reason }) },
+      {
+        method: "POST",
+        body: JSON.stringify({
+          decision,
+          location,
+          reason,
+          ...(extras?.snapshot ? { snapshot: extras.snapshot } : {}),
+          ...(extras?.assessment ? { assessment: extras.assessment } : {}),
+        }),
+      },
     );
   },
   /** A field responder reports reaching the confirmed person. */

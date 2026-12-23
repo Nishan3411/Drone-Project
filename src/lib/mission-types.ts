@@ -21,6 +21,10 @@ export interface Telemetry {
   cpuTemp: number;
   windSpeed: number;
   heading: number;
+  /** Bank angle in degrees, right wing down positive. */
+  roll?: number;
+  /** Nose angle in degrees, nose up positive. */
+  pitch?: number;
   lat: number;
   lng: number;
 }
@@ -122,6 +126,11 @@ export interface VerifiedRescueTarget {
   dispatchedAt?: string;
   deliveredAt?: string;
   failureReason?: string;
+  /**
+   * Small JPEG data URL cropped from the drone frame when the operator confirmed this person, so
+   * responders can see who they are looking for. Not used for identification.
+   */
+  photo?: string;
   /** AI-suggested situation and supplies, worked out from the detection frame. */
   assessment?: NeedsAssessment;
 }

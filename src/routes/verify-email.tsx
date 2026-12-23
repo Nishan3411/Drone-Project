@@ -121,7 +121,7 @@ function VerifyEmailPage() {
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
             required
-            className="mt-1 w-full rounded border border-border bg-background p-3 text-center font-mono text-xl tracking-[.5em]"
+            className="mt-1 w-full rounded border border-border bg-background p-3 text-center font-mono text-xl"
           />
         </label>
         <p className="my-3 text-center text-xs text-muted-foreground">

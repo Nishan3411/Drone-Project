@@ -1,7 +1,8 @@
 import { useMission } from "@/lib/mission-store";
 import { cn } from "@/lib/utils";
 import { CloudOff, Cloud, Cpu, Hand, Home, OctagonX, Pause, Play, RotateCcw } from "lucide-react";
-import { ConfirmAction } from "./payload-authorization";
+import { ConfirmAction } from "./confirm-action";
+import { MISSION_STATE_LABEL, MISSION_STATE_TONE } from "./drone-status";
 import { Panel, StatusBadge } from "./primitives";
 import { commandService, type CommandType } from "@/services/api/command-service";
 
@@ -39,16 +40,16 @@ export function MissionControls({ className }: { className?: string | undefined 
   };
 
   const btn =
-    "flex items-center justify-center gap-1.5 rounded-sm border border-border bg-elevated/60 px-3 py-2 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40";
+    "flex items-center justify-center gap-1.5 rounded-sm border border-border bg-elevated/60 px-3 py-2 text-xs font-bold text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40";
 
   return (
     <Panel
-      title="MISSION CONTROLS"
-      eyebrow="Flight command"
+      title="Flight controls"
+      eyebrow="Scout drone"
       className={className}
       action={
-        <StatusBadge tone={missionState === "ACTIVE" ? "success" : "warning"}>
-          {missionState}
+        <StatusBadge tone={MISSION_STATE_TONE[missionState]} pulse={missionState === "ACTIVE"}>
+          <span>{MISSION_STATE_LABEL[missionState]}</span>
         </StatusBadge>
       }
       bodyClassName="p-3 space-y-2.5"
@@ -72,7 +73,7 @@ export function MissionControls({ className }: { className?: string | undefined 
           <Pause className="size-3.5" /> Pause
         </button>
         <ConfirmAction
-          label="Return Home"
+          label="Return home"
           tone="warning"
           icon={<Home className="size-3.5" />}
           title="Initiate return-to-home?"
@@ -80,7 +81,7 @@ export function MissionControls({ className }: { className?: string | undefined 
           onConfirm={() => void act("RTH", "RETURN TO HOME", "RTH sequence engaged", "RTH")}
         />
         <ConfirmAction
-          label="Manual Override"
+          label="Manual override"
           tone="warning"
           icon={<Hand className="size-3.5" />}
           title="Engage manual override?"
@@ -98,7 +99,7 @@ export function MissionControls({ className }: { className?: string | undefined 
 
       <div className="grid grid-cols-2 gap-2 border-t border-border pt-2.5">
         <ConfirmAction
-          label="Abort Mission"
+          label="Abort mission"
           tone="warning"
           icon={<OctagonX className="size-4" />}
           title="Abort the active mission?"
@@ -108,9 +109,9 @@ export function MissionControls({ className }: { className?: string | undefined 
           }
         />
         <ConfirmAction
-          label="Emergency Stop"
+          label="Emergency stop"
           icon={<OctagonX className="size-4" />}
-          title="Trigger EMERGENCY STOP?"
+          title="Trigger an emergency stop?"
           description="Motors will cut and the airframe will execute a controlled emergency descent. This action cannot be undone."
           onConfirm={() =>
             void act(
@@ -130,7 +131,7 @@ export function MissionControls({ className }: { className?: string | undefined 
             void act("ACTIVE", "MISSION RESTORED", "Systems re-armed after abort", "START")
           }
         >
-          <RotateCcw className="size-3.5" /> Reset Mission State
+          <RotateCcw className="size-3.5" /> Reset mission state
         </button>
       )}
     </Panel>
@@ -141,13 +142,13 @@ export function ConnectionStatus({ className }: { className?: string | undefined
   const { cloudConnected, setCloudConnected } = useMission();
   return (
     <Panel
-      title="CONNECTIVITY & EDGE AI"
-      eyebrow="Resilience"
+      title="Connection and on-board AI"
+      eyebrow="Scout drone"
       className={className}
       action={
         <button
           onClick={() => setCloudConnected(!cloudConnected)}
-          className="rounded-sm border border-border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground hover:border-primary/40 hover:text-primary"
+          className="rounded-sm border border-border px-2 py-0.5 text-xs font-semibold text-muted-foreground hover:border-primary/40 hover:text-primary"
         >
           Simulate {cloudConnected ? "loss" : "restore"}
         </button>
@@ -156,28 +157,28 @@ export function ConnectionStatus({ className }: { className?: string | undefined
     >
       <div
         className={cn(
-          "flex items-center gap-2 rounded-sm border px-3 py-2 text-[12px] font-semibold",
+          "flex items-center gap-2 rounded-sm border px-3 py-2 text-xs font-semibold",
           cloudConnected
             ? "border-success/30 bg-success/10 text-success"
             : "border-warning/40 bg-warning/10 text-warning",
         )}
       >
         {cloudConnected ? <Cloud className="size-4" /> : <CloudOff className="size-4" />}
-        {cloudConnected ? "CLOUD CONNECTED" : "CLOUD CONNECTION LOST"}
+        {cloudConnected ? "Cloud connected" : "Cloud connection lost"}
       </div>
-      <div className="flex items-center gap-2 rounded-sm border border-primary/30 bg-primary/10 px-3 py-2 text-[12px] font-semibold text-primary">
-        <Cpu className="size-4" /> EDGE AI ACTIVE — ONBOARD INFERENCE
+      <div className="flex items-center gap-2 rounded-sm border border-primary/30 bg-primary/10 px-3 py-2 text-xs font-semibold text-primary">
+        <Cpu className="size-4" /> On-device AI active: detection runs on board
       </div>
       <div className="grid grid-cols-3 gap-2">
-        {["Local Detection", "Navigation", "Mission Safety"].map((s) => (
+        {["Local detection", "Navigation", "Mission safety"].map((s) => (
           <div key={s} className="rounded-sm border border-border bg-elevated/50 px-2 py-1.5">
             <div className="label-xs">{s}</div>
-            <div className="text-[11px] font-semibold text-success">ACTIVE</div>
+            <div className="text-xs font-semibold text-success">Active</div>
           </div>
         ))}
       </div>
       {!cloudConnected && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Cloud sync queued locally. Detection, navigation and safety interlocks continue running on
           the onboard edge processor.
         </p>

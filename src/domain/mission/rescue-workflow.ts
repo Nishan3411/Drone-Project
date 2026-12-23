@@ -7,7 +7,7 @@ export interface WorkflowStep {
   label: string;
   /** What the operator does on this step, shown as the "Next" call to action. */
   action: string;
-  to: "/detection" | "/alerts" | "/history";
+  to: "/detection" | "/alerts" | "/dashboard" | "/history";
   state: WorkflowStepState;
 }
 
@@ -69,6 +69,8 @@ export function deriveRescueWorkflow(
   targets: readonly VerifiedRescueTarget[],
   alerts: readonly AlertItem[],
   historyReviewed = false,
+  /** A courier drone flies and drops the kit itself, so there is nothing to confirm by hand. */
+  courierDelivers = false,
 ): RescueWorkflow {
   // When everyone has been helped, stay on the most recent delivery.
   const lastDelivered = [...targets]
@@ -103,8 +105,15 @@ export function deriveRescueWorkflow(
     { key: "alert", label: "Respond", action: "Respond to the rescue alert", to: "/alerts" },
     { key: "supply", label: "Supply", action: "Create the supply mission", to: "/alerts" },
     { key: "authorize", label: "Authorize", action: "Authorize the delivery", to: "/alerts" },
-    { key: "dispatch", label: "Dispatch", action: "Dispatch the drone", to: "/alerts" },
-    { key: "deliver", label: "Deliver", action: "Confirm the delivery", to: "/alerts" },
+    {
+      key: "dispatch",
+      label: "Dispatch",
+      action: courierDelivers ? "Dispatch the courier drone" : "Dispatch the drone",
+      to: "/alerts",
+    },
+    courierDelivers
+      ? { key: "deliver", label: "Deliver", action: "Track the courier drone", to: "/dashboard" }
+      : { key: "deliver", label: "Deliver", action: "Confirm the delivery", to: "/alerts" },
     { key: "review", label: "Review", action: "Review the mission record", to: "/history" },
   ];
 

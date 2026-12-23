@@ -1,4 +1,4 @@
-import { cn, sentenceCase } from "@/lib/utils";
+import { cn, humanize, sentenceCase } from "@/lib/utils";
 import type { ReactNode } from "react";
 
 type Tone = "primary" | "success" | "warning" | "critical" | "neutral" | "secondary";
@@ -12,6 +12,7 @@ const toneClass: Record<Tone, string> = {
   neutral: "text-muted-foreground border-border bg-elevated/60",
 };
 
+/** Small status label. Status codes are shown in plain words ("IN_PROGRESS" -> "In progress"). */
 export function StatusBadge({
   tone = "neutral",
   children,
@@ -28,7 +29,7 @@ export function StatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em]",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium",
         toneClass[tone],
         className,
       )}
@@ -40,7 +41,7 @@ export function StatusBadge({
           aria-hidden
         />
       )}
-      {children}
+      {typeof children === "string" ? humanize(children) : children}
     </span>
   );
 }
@@ -63,10 +64,10 @@ export function Panel({
   return (
     <section className={cn("panel flex min-h-0 flex-col overflow-hidden", className)}>
       {(title || action) && (
-        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-3">
           <div className="min-w-0">
             {eyebrow && <div className="label-xs">{eyebrow}</div>}
-            <h2 className="truncate font-display text-[15px] font-semibold text-foreground">
+            <h2 className="truncate text-base font-semibold text-foreground">
               {typeof title === "string" ? sentenceCase(title) : title}
             </h2>
           </div>
@@ -87,7 +88,7 @@ export function DataRow({
   value: ReactNode;
   tone?: "default" | "primary" | "success" | "warning" | "critical" | undefined;
 }) {
-  // Cyan is reserved for things you can click, so "primary" values read as plain emphasis.
+  // Blue is reserved for things you can click, so "primary" values read as plain emphasis.
   const toneText =
     tone === "success"
       ? "text-success"
@@ -98,8 +99,20 @@ export function DataRow({
           : "text-foreground";
   return (
     <div className="flex items-baseline justify-between gap-3 border-b border-border/60 py-1.5 last:border-0">
-      <span className="text-[12px] text-muted-foreground">{label}</span>
-      <span className={cn("num text-[13px] font-semibold", toneText)}>{value}</span>
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className={cn("num text-xs font-semibold", toneText)}>{value}</span>
     </div>
+  );
+}
+
+/** A thin fill bar, e.g. how full the courier's kit bay is. `value` is a percentage. */
+export function Meter({ value, className }: { value: number; className?: string | undefined }) {
+  return (
+    <span className="block h-1.5 overflow-hidden rounded-full bg-elevated">
+      <span
+        className={cn("block h-full rounded-full transition-[width] duration-500", className)}
+        style={{ width: `${Math.max(0, Math.min(100, value))}%` }}
+      />
+    </span>
   );
 }

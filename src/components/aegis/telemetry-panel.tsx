@@ -14,7 +14,7 @@ function Bar({ value, tone }: { value: number; tone: string }) {
 }
 
 export function TelemetryPanel({ className }: { className?: string | undefined }) {
-  const { telemetry } = useMission();
+  const { telemetry, drone } = useMission();
 
   const items: {
     label: string;
@@ -56,15 +56,15 @@ export function TelemetryPanel({ className }: { className?: string | undefined }
 
   return (
     <Panel
-      title="DRONE TELEMETRY"
-      eyebrow="AEGIS-D01"
+      title="Flight data"
+      eyebrow={`Scout ${drone.id}`}
       className={className}
       bodyClassName="grid grid-cols-2 gap-x-4 gap-y-2 overflow-y-auto p-4 xl:grid-cols-3"
     >
       {items.map((it) => (
         <div key={it.label} className="min-w-0">
           <div className="label-xs truncate">{it.label}</div>
-          <div className={cn("num text-[15px] font-semibold", it.tone ?? "text-foreground")}>
+          <div className={cn("num text-base font-semibold", it.tone ?? "text-foreground")}>
             {it.value}
           </div>
           {it.bar && <Bar value={it.bar.v} tone={it.bar.tone} />}

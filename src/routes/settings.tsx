@@ -1,10 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { Moon, Sun } from "lucide-react";
 import { Panel, DataRow, StatusBadge } from "@/components/aegis/primitives";
+import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { useMission } from "@/lib/mission-store";
 import { useAuth } from "@/lib/auth-context";
 import { detectorModelInfo } from "@/features/rescue-detection/yolo-detector";
+import { useViewSettings, type Theme } from "@/lib/view-settings";
+import { cn, humanize } from "@/lib/utils";
 import {
   MIN_CONFIDENCE_THRESHOLD,
   SERVER_MAX_ALTITUDE_M,
@@ -16,10 +20,11 @@ import {
 export const Route = createFileRoute("/settings")({
   head: () => ({
     meta: [
-      { title: "System Settings — AeroGuard" },
+      { title: "Settings — AeroGuard" },
       {
         name: "description",
-        content: "Configure detection thresholds, autonomy limits and failsafe behaviour.",
+        content:
+          "Display, detection thresholds, flight limits and safety rules for the rescue console.",
       },
     ],
   }),
@@ -36,44 +41,88 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-border/60 py-3 last:border-0">
+    <div className="flex items-start justify-between gap-4 border-b border-border/60 py-3.5 last:border-0">
       <div className="min-w-0">
-        <div className="text-[12px] font-semibold">{label}</div>
-        <div className="text-[11px] text-muted-foreground">{hint}</div>
+        <div className="text-sm font-medium">{label}</div>
+        <div className="text-sm text-muted-foreground">{hint}</div>
       </div>
       <div className="shrink-0 pt-0.5">{children}</div>
     </div>
   );
 }
 
+const THEMES: { value: Theme; label: string; icon: typeof Sun }[] = [
+  { value: "dark", label: "Dark", icon: Moon },
+  { value: "light", label: "Light", icon: Sun },
+];
+
 function SettingsPage() {
   const { demoMode, cloudConnected, setCloudConnected, drone } = useMission();
   const { user } = useAuth();
   const settings = useOperatorSettings();
+  const view = useViewSettings();
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-[28px] font-bold leading-tight">System Settings</h1>
-          <p className="text-[12px] text-muted-foreground">
-            Operational policy and failsafe configuration for {drone.id}. Changes apply immediately
-            and are saved in this browser.
+          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            How the console looks and the rules it follows for {drone.id}. Changes apply at once and
+            are saved in this browser.
           </p>
         </div>
-        <button
-          onClick={resetOperatorSettings}
-          className="rounded-sm border border-border px-3 py-1.5 text-[12px] font-semibold text-muted-foreground hover:border-primary/40 hover:text-primary"
-        >
+        <Button variant="outline" onClick={resetOperatorSettings}>
           Restore defaults
-        </button>
+        </Button>
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-2">
-        <Panel title="AI DETECTION" eyebrow="Inference policy" bodyClassName="px-4 py-1">
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Panel title="Display" eyebrow="This browser" bodyClassName="px-4 py-1">
           <Row
-            label={`Confirmation threshold — ${settings.confidenceThreshold}%`}
-            hint={`Detections below this are marked "possible" and need manual inspection. Below ${MIN_CONFIDENCE_THRESHOLD}% they are discarded.`}
+            label="Theme"
+            hint="Dark suits a control room. Light is easier to read on a projector."
+          >
+            <div
+              role="radiogroup"
+              aria-label="Theme"
+              className="flex rounded-lg border border-border p-0.5"
+            >
+              {THEMES.map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={view.theme === value}
+                  onClick={() => view.setTheme(value)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors",
+                    view.theme === value
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-4" aria-hidden /> {label}
+                </button>
+              ))}
+            </div>
+          </Row>
+          <Row
+            label="Presentation mode"
+            hint="For judges and projectors: bigger text, a light high-contrast theme and no sidebar. Present turns it on by itself."
+          >
+            <Switch
+              aria-label="Presentation mode"
+              checked={view.presenting}
+              onCheckedChange={view.setPresenting}
+            />
+          </Row>
+        </Panel>
+
+        <Panel title="AI detection" eyebrow="Inference policy" bodyClassName="px-4 py-1">
+          <Row
+            label={`Confirmation threshold: ${settings.confidenceThreshold}%`}
+            hint={`Below this, a detection is shown as a possible person and the operator must give a reason to confirm it. Below ${MIN_CONFIDENCE_THRESHOLD}% it is discarded.`}
           >
             <Slider
               aria-label="Confirmation threshold"
@@ -87,28 +136,22 @@ function SettingsPage() {
               className="w-[160px]"
             />
           </Row>
-          <Row
-            label="Audio alerts"
-            hint="Play a tone when a HIGH or CRITICAL detection alert is raised."
-          >
+          <Row label="Audio alerts" hint="Play a tone when a high or critical alert is raised.">
             <Switch
               aria-label="Audio alerts"
               checked={settings.audioAlerts}
               onCheckedChange={(audioAlerts) => updateOperatorSettings({ audioAlerts })}
             />
           </Row>
-          <Row
-            label="Edge inference"
-            hint="Detection always runs in this browser; no cloud needed."
-          >
-            <StatusBadge tone="success">ALWAYS ON</StatusBadge>
+          <Row label="On-device AI" hint="Detection always runs in this browser; no cloud needed.">
+            <StatusBadge tone="success">Always on</StatusBadge>
           </Row>
         </Panel>
 
-        <Panel title="FLIGHT ENVELOPE" eyebrow="Autonomy limits" bodyClassName="px-4 py-1">
+        <Panel title="Flight limits" eyebrow="Autonomy" bodyClassName="px-4 py-1">
           <Row
-            label={`Maximum waypoint altitude — ${settings.maxAltitude} m`}
-            hint={`Mission Planner rejects waypoints above this. The server hard limit is ${SERVER_MAX_ALTITUDE_M} m.`}
+            label={`Maximum waypoint altitude: ${settings.maxAltitude} m`}
+            hint={`The mission planner rejects waypoints above this. The server's hard limit is ${SERVER_MAX_ALTITUDE_M} m.`}
           >
             <Slider
               aria-label="Maximum waypoint altitude"
@@ -123,7 +166,7 @@ function SettingsPage() {
             />
           </Row>
           <Row
-            label="Auto return-to-home alert"
+            label="Return-to-home alert"
             hint="Raise a critical alert when the battery reserve drops below four minutes."
           >
             <Switch
@@ -136,16 +179,16 @@ function SettingsPage() {
             label="Geofence enforcement"
             hint="Routes are validated against the mission geofence on the server."
           >
-            <StatusBadge tone="success">STRICT</StatusBadge>
+            <StatusBadge tone="success">Strict</StatusBadge>
           </Row>
         </Panel>
 
-        <Panel title="SAFETY & AUTHORIZATION" eyebrow="Human-in-the-loop" bodyClassName="px-4 py-1">
+        <Panel title="Safety and approval" eyebrow="Human in the loop" bodyClassName="px-4 py-1">
           <Row
             label="Operator authorization"
-            hint="Payload release always needs a human confirmation, enforced by the server. It cannot be turned off."
+            hint="Every drop needs a person to approve it, enforced by the server. It cannot be turned off."
           >
-            <StatusBadge tone="success">ALWAYS REQUIRED</StatusBadge>
+            <StatusBadge tone="success">Always required</StatusBadge>
           </Row>
           <Row
             label="Cloud sync"
@@ -162,18 +205,18 @@ function SettingsPage() {
             />
           </Row>
           <Row
-            label="Runtime data mode"
+            label="Data mode"
             hint="Set by the server environment; it cannot be changed from the browser."
           >
             <StatusBadge tone={demoMode ? "warning" : "success"}>
-              {demoMode ? "DEMO / SIMULATION" : "LIVE"}
+              {demoMode ? "Simulation" : "Live"}
             </StatusBadge>
           </Row>
         </Panel>
 
-        <Panel title="OPERATOR PROFILE" eyebrow="Session" bodyClassName="p-4">
+        <Panel title="Your profile" eyebrow="Session" bodyClassName="p-4">
           <DataRow label="Operator" value={user?.displayName ?? "—"} tone="primary" />
-          <DataRow label="Role" value={(user?.role ?? "—").toUpperCase()} />
+          <DataRow label="Role" value={user?.role ? humanize(user.role.toUpperCase()) : "—"} />
           <DataRow label="Operator ID" value={user?.id ?? "—"} />
           <DataRow label="Email" value={user?.email ?? "—"} />
           <DataRow label="Airframe" value={drone.id} />
@@ -182,8 +225,8 @@ function SettingsPage() {
             value={`${detectorModelInfo.architecture} · ${detectorModelInfo.format} (q8)`}
           />
           <DataRow
-            label="Payload clearance"
-            value={user?.role === "commander" ? "AUTHORIZE & DISPATCH" : "REQUEST ONLY"}
+            label="Drop permission"
+            value={user?.role === "commander" ? "Approve and dispatch" : "Request only"}
             tone={user?.role === "commander" ? "success" : "default"}
           />
         </Panel>

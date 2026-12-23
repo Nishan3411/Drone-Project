@@ -4,6 +4,7 @@ import { ArrowRight, Check, PartyPopper } from "lucide-react";
 import { useMission } from "@/lib/mission-store";
 import { cn } from "@/lib/utils";
 import { deriveRescueWorkflow, type WorkflowStep } from "@/domain/mission/rescue-workflow";
+import { OPEN_RESCUE_TARGET_EVENT } from "@/lib/presenter-bus";
 
 const REVIEWED_KEY = "aegis.workflow.reviewed";
 
@@ -20,7 +21,16 @@ function StepLink({
 }) {
   if (step.to === "/alerts")
     return (
-      <Link to="/alerts" search={targetId ? { target: targetId } : {}} className={className}>
+      <Link
+        to="/alerts"
+        search={targetId ? { target: targetId } : {}}
+        className={className}
+        // Already on the board with the same link: ask it to open the card again.
+        onClick={() =>
+          targetId &&
+          window.dispatchEvent(new CustomEvent(OPEN_RESCUE_TARGET_EVENT, { detail: targetId }))
+        }
+      >
         {children}
       </Link>
     );
@@ -32,19 +42,21 @@ function StepLink({
 }
 
 /**
- * Shows the end-to-end rescue flow on every page (detect → respond → supply → authorize →
- * dispatch → deliver → review) and links each step to the page where it is done.
+ * The end-to-end rescue flow (detect → respond → supply → authorize → dispatch → deliver →
+ * review) as numbered steps in the console header, each linking to the page where it is done,
+ * followed by the one next action.
  */
-export function WorkflowRail() {
-  const { verifiedRescueTargets, alerts } = useMission();
+export function WorkflowProgress() {
+  const { verifiedRescueTargets, alerts, fleet } = useMission();
+  const courierDelivers = !!fleet?.available;
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [reviewed, setReviewed] = useState<string | null>(null);
 
   useEffect(() => setReviewed(window.sessionStorage.getItem(REVIEWED_KEY)), []);
 
   const base = useMemo(
-    () => deriveRescueWorkflow(verifiedRescueTargets, alerts),
-    [alerts, verifiedRescueTargets],
+    () => deriveRescueWorkflow(verifiedRescueTargets, alerts, false, courierDelivers),
+    [alerts, courierDelivers, verifiedRescueTargets],
   );
   const targetId = base.target?.id;
   const delivered = base.target?.status === "DELIVERED";
@@ -58,8 +70,14 @@ export function WorkflowRail() {
   }, [delivered, pathname, reviewed, targetId]);
 
   const workflow = useMemo(
-    () => deriveRescueWorkflow(verifiedRescueTargets, alerts, !!targetId && reviewed === targetId),
-    [alerts, reviewed, targetId, verifiedRescueTargets],
+    () =>
+      deriveRescueWorkflow(
+        verifiedRescueTargets,
+        alerts,
+        !!targetId && reviewed === targetId,
+        courierDelivers,
+      ),
+    [alerts, courierDelivers, reviewed, targetId, verifiedRescueTargets],
   );
   const { next } = workflow;
 
@@ -93,25 +111,25 @@ export function WorkflowRail() {
   }, [celebrate]);
 
   return (
-    <nav
-      aria-label="Rescue workflow"
-      className="flex h-11 shrink-0 items-center gap-3 overflow-x-auto whitespace-nowrap border-b border-border bg-surface/60 px-4"
-    >
-      <div className="shrink-0 leading-tight">
-        <div className="label-xs">Rescue workflow</div>
-        <div className="num text-[11px] font-semibold text-foreground">
-          {targetId ?? "No target yet"}
+    <nav aria-label="Rescue workflow" className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="hidden shrink-0 leading-tight 2xl:block">
+        <div className="text-xs text-muted-foreground">
+          {targetId ? "Current rescue" : "Rescue workflow"}
+        </div>
+        <div className="num truncate text-sm font-semibold text-foreground">
+          {targetId ?? "No one found yet"}
         </div>
       </div>
-      <ol className="flex min-w-0 items-center gap-1">
+      {/* On a phone there is room only for the next action. */}
+      <ol className="hidden shrink-0 items-center sm:flex">
         {workflow.steps.map((step, index) => (
-          <li key={step.key} className="flex items-center gap-1">
+          <li key={step.key} className="flex items-center">
             {index > 0 && (
               <span
                 aria-hidden
                 className={cn(
-                  "h-px w-2 2xl:w-5",
-                  step.state === "todo" ? "bg-border" : "bg-primary/60",
+                  "h-0.5 w-2 rounded-full sm:w-3",
+                  step.state === "todo" ? "bg-border" : "bg-success/60",
                 )}
               />
             )}
@@ -119,24 +137,29 @@ export function WorkflowRail() {
               step={step}
               targetId={targetId}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 text-[11px] font-medium transition-colors",
-                step.state === "done" &&
-                  "border-success/40 bg-success/10 text-success hover:bg-success/20",
-                step.state === "current" &&
-                  "border-primary bg-primary/15 text-primary shadow-[0_0_0_1px_var(--color-primary)] hover:bg-primary/25",
-                step.state === "todo" &&
-                  "border-border text-muted-foreground hover:text-foreground",
+                "group inline-flex h-7 items-center gap-1.5 rounded-full text-xs font-semibold transition-colors",
+                step.state === "current" ? "pr-2.5" : "",
               )}
             >
               <span
+                title={`${index + 1}. ${step.label}${step.state === "done" ? " (done)" : ""}`}
                 className={cn(
-                  "grid size-4 place-items-center rounded-full text-[9px] font-bold",
-                  step.state === "done" ? "bg-success/25" : "bg-elevated",
+                  "grid size-7 place-items-center rounded-full border transition-colors",
+                  step.state === "done" &&
+                    "border-success/40 bg-success/15 text-success group-hover:bg-success/25",
+                  step.state === "current" && "border-primary bg-primary text-primary-foreground",
+                  step.state === "todo" &&
+                    "border-border text-muted-foreground group-hover:border-foreground/30 group-hover:text-foreground",
                 )}
               >
-                {step.state === "done" ? <Check className="size-3" /> : index + 1}
+                {step.state === "done" ? <Check className="size-3.5" /> : index + 1}
               </span>
-              <span className={cn(step.state === "current" ? "inline" : "hidden xl:inline")}>
+              <span
+                className={cn(
+                  step.state === "current" ? "text-foreground" : "sr-only",
+                  step.state === "current" && "hidden 2xl:inline",
+                )}
+              >
                 {step.label}
               </span>
               {step.state === "current" && <span className="sr-only">(current step)</span>}
@@ -150,17 +173,21 @@ export function WorkflowRail() {
           helped={verifiedRescueTargets.filter((t) => t.status === "DELIVERED").length}
         />
       )}
-      <div className="ml-auto shrink-0">
+      <div className="min-w-0 shrink">
         {next ? (
           <StepLink
             step={next}
             targetId={targetId}
-            className="inline-flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[12px] font-semibold text-primary-foreground hover:bg-primary/90"
+            className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            Next: {next.action} <ArrowRight className="size-3.5" />
+            <span className="truncate">
+              <span className="hidden 2xl:inline">Next: </span>
+              {next.action}
+            </span>
+            <ArrowRight className="size-4 shrink-0" />
           </StepLink>
         ) : (
-          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-success">
+          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-success">
             <Check className="size-4" /> Rescue complete
           </span>
         )}
@@ -169,7 +196,7 @@ export function WorkflowRail() {
   );
 }
 
-const CONFETTI_COLORS = ["var(--success)", "var(--primary)", "var(--warning)", "#ffffff"];
+const CONFETTI_COLORS = ["var(--success)", "var(--primary)", "var(--warning)", "var(--foreground)"];
 
 /** Brief full-screen burst and banner when supplies reach the person. */
 function RescueCelebration({ targetId, helped }: { targetId: string; helped: number }) {
@@ -199,9 +226,9 @@ function RescueCelebration({ targetId, helped }: { targetId: string; helped: num
           }}
         />
       ))}
-      <div className="absolute left-1/2 top-24 -translate-x-1/2 animate-[pop-in_400ms_cubic-bezier(.2,1.4,.4,1)] rounded-lg border border-success/50 bg-background/95 px-6 py-4 text-center shadow-2xl">
+      <div className="absolute left-1/2 top-24 -translate-x-1/2 animate-[pop-in_400ms_cubic-bezier(.2,1.4,.4,1)] rounded-xl border border-success/50 bg-card px-6 py-4 text-center shadow-[var(--shadow-float)]">
         <PartyPopper className="mx-auto mb-1 size-7 text-success" />
-        <div className="font-display text-xl font-bold text-success">Supplies delivered</div>
+        <div className="text-xl font-bold text-success">Supplies delivered</div>
         <div className="text-sm text-muted-foreground">
           {helped > 1
             ? `All ${helped} people have received help. The full mission record is ready to review.`

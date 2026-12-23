@@ -1,23 +1,39 @@
-/* Self-hosted fonts: no Google Fonts request, so the UI looks identical offline. */
-@import "@fontsource/inter/400.css";
-@import "@fontsource/inter/500.css";
-@import "@fontsource/inter/600.css";
-@import "@fontsource/inter/700.css";
-@import "@fontsource/space-grotesk/500.css";
-@import "@fontsource/space-grotesk/600.css";
-@import "@fontsource/space-grotesk/700.css";
-@import "@fontsource/jetbrains-mono/400.css";
-@import "@fontsource/jetbrains-mono/600.css";
+/*
+ * Self-hosted fonts (no Google Fonts request), so the console looks the same offline.
+ * Fira Sans for text, Fira Code for numbers and coordinates.
+ */
+@import "@fontsource/fira-sans/400.css";
+@import "@fontsource/fira-sans/500.css";
+@import "@fontsource/fira-sans/600.css";
+@import "@fontsource/fira-sans/700.css";
+@import "@fontsource/fira-code/400.css";
+@import "@fontsource/fira-code/500.css";
+@import "@fontsource/fira-code/600.css";
 @import "tailwindcss" source(none);
 @source "../src";
 @import "tw-animate-css";
+@import "maplibre-gl/dist/maplibre-gl.css";
 
 @custom-variant dark (&:is(.dark *));
 
 /*
- * AeroGuard — aerospace mission-control design system.
- * All colors are oklch tokens. Never hardcode colors in components.
+ * AeroGuard design system.
+ *
+ * Colour carries meaning and nothing else:
+ *   red    (destructive) — a person who still needs help
+ *   amber  (warning)     — the courier drone and anything in flight
+ *   green  (success)     — helped / done
+ *   blue   (primary)     — things you can click
+ * Everything else is neutral. Components use these tokens, never raw colours.
+ *
+ * All sizes are in rem, so presentation mode can enlarge the whole console by changing the
+ * root font size. The smallest text is 13 px (text-xs).
  */
+
+@theme {
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.15rem;
+}
 
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
@@ -25,9 +41,9 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk", "Inter", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: "Fira Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fira Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Fira Code", ui-monospace, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-surface: var(--surface);
@@ -59,6 +75,12 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-viz-series: var(--viz-series);
+  --color-viz-stage-1: var(--viz-stage-1);
+  --color-viz-stage-2: var(--viz-stage-2);
+  --color-viz-stage-3: var(--viz-stage-3);
+  --color-viz-grid: var(--viz-grid);
+  --color-viz-axis: var(--viz-axis);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -73,73 +95,125 @@
   --animate-scan: scan 5s linear infinite;
 }
 
+/* Console theme: calm dark slate for the control room. */
 :root {
-  --radius: 0.5rem;
-  /* #07111F */
-  --background: oklch(0.176 0.028 254.5);
-  --foreground: oklch(0.984 0.003 247.858);
-  /* #0B1628 */
-  --surface: oklch(0.208 0.031 255);
-  /* #101D30 */
-  --card: oklch(0.244 0.031 256);
-  --card-foreground: oklch(0.984 0.003 247.858);
-  /* #142238 */
-  --elevated: oklch(0.276 0.033 257);
-  --popover: oklch(0.244 0.031 256);
-  --popover-foreground: oklch(0.984 0.003 247.858);
-  /* #22D3EE */
-  --primary: oklch(0.789 0.129 208.7);
-  --primary-foreground: oklch(0.176 0.028 254.5);
-  /* #3B82F6 */
-  --secondary: oklch(0.623 0.188 259.8);
-  --secondary-foreground: oklch(0.984 0.003 247.858);
-  --muted: oklch(0.276 0.033 257);
-  /* #94A3B8 */
-  --muted-foreground: oklch(0.711 0.035 256.8);
-  --accent: oklch(0.276 0.033 257);
-  --accent-foreground: oklch(0.984 0.003 247.858);
-  /* #EF4444 */
-  --destructive: oklch(0.637 0.208 25.3);
-  --destructive-foreground: oklch(0.984 0.003 247.858);
-  /* #22C55E */
-  --success: oklch(0.723 0.192 149.6);
-  --success-foreground: oklch(0.176 0.028 254.5);
-  /* #F59E0B */
-  --warning: oklch(0.769 0.163 70.1);
-  --warning-foreground: oklch(0.176 0.028 254.5);
-  --border: oklch(0.711 0.035 256.8 / 12%);
-  --input: oklch(0.711 0.035 256.8 / 18%);
-  --ring: oklch(0.789 0.129 208.7 / 55%);
-  --chart-1: oklch(0.789 0.129 208.7);
-  --chart-2: oklch(0.623 0.188 259.8);
-  --chart-3: oklch(0.723 0.192 149.6);
-  --chart-4: oklch(0.769 0.163 70.1);
-  --chart-5: oklch(0.637 0.208 25.3);
-  --sidebar: oklch(0.208 0.031 255);
-  --sidebar-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-primary: oklch(0.789 0.129 208.7);
-  --sidebar-primary-foreground: oklch(0.176 0.028 254.5);
-  --sidebar-accent: oklch(0.276 0.033 257);
-  --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-border: oklch(0.711 0.035 256.8 / 12%);
-  --sidebar-ring: oklch(0.789 0.129 208.7 / 55%);
+  --radius: 0.625rem;
+  --background: #0b0f15;
+  --foreground: #e8ecf2;
+  --surface: #0f141c;
+  --card: #131923;
+  --card-foreground: #e8ecf2;
+  --elevated: #1a212c;
+  --popover: #161c27;
+  --popover-foreground: #e8ecf2;
+  --primary: #60a5fa;
+  --primary-foreground: #06121f;
+  --secondary: #222a36;
+  --secondary-foreground: #e8ecf2;
+  --muted: #1a212c;
+  --muted-foreground: #9ba5b4;
+  --accent: #1f2733;
+  --accent-foreground: #e8ecf2;
+  --destructive: #f87171;
+  --destructive-foreground: #1a0606;
+  --success: #4ade80;
+  --success-foreground: #04140a;
+  --warning: #fbbf24;
+  --warning-foreground: #1a1002;
+  --border: rgb(255 255 255 / 0.085);
+  --input: rgb(255 255 255 / 0.16);
+  --ring: #60a5fa;
+  --chart-1: #60a5fa;
+  --chart-2: #94a3b8;
+  --chart-3: #4ade80;
+  --chart-4: #fbbf24;
+  --chart-5: #f87171;
+  /* Chart marks, validated with the dataviz palette checks against the dark card (#131923). */
+  --viz-series: #338ced;
+  --viz-stage-1: #1757ac;
+  --viz-stage-2: #338ced;
+  --viz-stage-3: #9dc8f7;
+  --viz-grid: rgb(255 255 255 / 0.07);
+  --viz-axis: rgb(255 255 255 / 0.22);
+  --sidebar: #0f141c;
+  --sidebar-foreground: #e8ecf2;
+  --sidebar-primary: #60a5fa;
+  --sidebar-primary-foreground: #06121f;
+  --sidebar-accent: #1a212c;
+  --sidebar-accent-foreground: #e8ecf2;
+  --sidebar-border: rgb(255 255 255 / 0.085);
+  --sidebar-ring: #60a5fa;
 
-  --gradient-panel: linear-gradient(
-    160deg,
-    color-mix(in oklab, var(--elevated) 90%, transparent),
-    color-mix(in oklab, var(--card) 96%, transparent)
-  );
-  --gradient-accent: linear-gradient(90deg, var(--primary), var(--secondary));
-  --shadow-panel:
-    0 1px 0 0 color-mix(in oklab, var(--foreground) 4%, transparent) inset,
-    0 18px 40px -28px oklch(0 0 0 / 80%);
-  --glow-primary:
-    0 0 0 1px color-mix(in oklab, var(--primary) 35%, transparent),
-    0 0 24px -6px color-mix(in oklab, var(--primary) 45%, transparent);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-float: 0 12px 32px -12px rgb(0 0 0 / 0.65), 0 2px 6px rgb(0 0 0 / 0.35);
+  --map-filter: none;
+}
+
+/* Light, high-contrast theme: reads far better than dark on most projectors. */
+:root.light {
+  --background: #f1f4f8;
+  --foreground: #0e1726;
+  --surface: #ffffff;
+  --card: #ffffff;
+  --card-foreground: #0e1726;
+  --elevated: #eaeef4;
+  --popover: #ffffff;
+  --popover-foreground: #0e1726;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --secondary: #e4e9f0;
+  --secondary-foreground: #0e1726;
+  --muted: #eaeef4;
+  --muted-foreground: #4a5568;
+  --accent: #e4e9f0;
+  --accent-foreground: #0e1726;
+  --destructive: #c81e1e;
+  --destructive-foreground: #ffffff;
+  --success: #15803d;
+  --success-foreground: #ffffff;
+  --warning: #b45309;
+  --warning-foreground: #ffffff;
+  --border: rgb(15 23 42 / 0.13);
+  --input: rgb(15 23 42 / 0.22);
+  --ring: #1d4ed8;
+  --chart-1: #1d4ed8;
+  --chart-2: #64748b;
+  --chart-3: #15803d;
+  --chart-4: #b45309;
+  --chart-5: #c81e1e;
+  /* Chart marks, validated against the light card (#ffffff). */
+  --viz-series: #1d4ed8;
+  --viz-stage-1: #84b9f3;
+  --viz-stage-2: #2370cd;
+  --viz-stage-3: #0e3d7e;
+  --viz-grid: #e7e9ee;
+  --viz-axis: #c2c7d0;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0e1726;
+  --sidebar-primary: #1d4ed8;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eaeef4;
+  --sidebar-accent-foreground: #0e1726;
+  --sidebar-border: rgb(15 23 42 / 0.13);
+  --sidebar-ring: #1d4ed8;
+
+  --shadow-panel: 0 1px 2px rgb(15 23 42 / 0.06), 0 1px 1px rgb(15 23 42 / 0.04);
+  --shadow-float: 0 12px 32px -12px rgb(15 23 42 / 0.28), 0 2px 6px rgb(15 23 42 / 0.08);
+  /* The offline basemap is drawn in dark colours; invert it for the light theme. */
+  --map-filter: invert(0.9) hue-rotate(180deg) saturate(0.75) brightness(1.05);
 }
 
 .dark {
   color-scheme: dark;
+}
+
+.light {
+  color-scheme: light;
+}
+
+/* Presentation mode: everything sized in rem grows by an eighth, viewport layouts stay put. */
+:root[data-present] {
+  font-size: 112.5%;
 }
 
 @keyframes pulse-live {
@@ -215,9 +289,73 @@
   }
 }
 
+/* A kit landing: rings spread out from the drop point. */
+@keyframes drop-ripple {
+  from {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(0.2);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* A card arriving in a new column of the rescue board. */
+@keyframes card-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* New rows and cards ease in instead of popping into place. */
 @utility animate-enter {
   animation: alert-in 220ms ease-out both;
+}
+
+@utility animate-arrive {
+  animation: card-arrive 320ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+@utility animate-rise {
+  animation: rise-in 600ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.drop-ripple {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7rem;
+  height: 7rem;
+  border-radius: 9999px;
+  border: 2px solid var(--success);
+  pointer-events: none;
+  animation: drop-ripple 1.6s ease-out infinite;
 }
 
 .confetti-piece {
@@ -233,52 +371,69 @@
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
   }
-  .confetti-piece {
+  .confetti-piece,
+  .drop-ripple {
     display: none;
   }
 }
 
+/* A solid card. */
 @utility panel {
-  background-image: var(--gradient-panel);
+  background-color: var(--color-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-panel);
+}
+
+/* Floating panels over the map. */
+@utility glass {
+  background-color: color-mix(in oklab, var(--color-card) 90%, transparent);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
 }
 
 @utility tech-grid {
   background-image:
     linear-gradient(
       to right,
-      color-mix(in oklab, var(--muted-foreground) 8%, transparent) 1px,
+      color-mix(in oklab, var(--muted-foreground) 7%, transparent) 1px,
       transparent 1px
     ),
     linear-gradient(
       to bottom,
-      color-mix(in oklab, var(--muted-foreground) 8%, transparent) 1px,
+      color-mix(in oklab, var(--muted-foreground) 7%, transparent) 1px,
       transparent 1px
     );
-  background-size: 32px 32px;
+  background-size: 2rem 2rem;
 }
 
 @utility num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  font-variant-ligatures: none;
   letter-spacing: -0.01em;
 }
 
+/* Small field label: sentence case, muted. */
 @utility label-xs {
-  font-size: 10.5px;
-  line-height: 1.25;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: var(--text-xs);
+  line-height: 1.3;
   color: var(--color-muted-foreground);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 @utility ring-selected {
-  box-shadow: var(--glow-primary);
-  border-color: color-mix(in oklab, var(--primary) 45%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 70%, transparent);
+  border-color: var(--primary);
+}
+
+@utility map-basemap {
+  filter: var(--map-filter);
 }
 
 @layer base {
@@ -288,14 +443,36 @@
 
   html {
     background-color: var(--color-background);
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: 0.875rem;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Everything you can click shows the hand cursor. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  summary,
+  label:has(> input[type="file"]) {
+    cursor: pointer;
+  }
+
+  /* One visible focus ring for keyboard users, everywhere. */
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 35%, transparent);
   }
 
   ::-webkit-scrollbar {
@@ -306,7 +483,7 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: color-mix(in oklab, var(--muted-foreground) 25%, transparent);
+    background: color-mix(in oklab, var(--muted-foreground) 28%, transparent);
     border-radius: 999px;
   }
 }
