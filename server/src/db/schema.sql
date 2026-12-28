@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   email_verified_at DATETIME(3),
   must_change_password BOOLEAN NOT NULL DEFAULT TRUE,
   created_by CHAR(36),
+  requested_role ENUM('observer','operator','commander'),
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
 );

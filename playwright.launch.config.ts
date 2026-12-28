@@ -18,6 +18,7 @@ export default defineConfig({
     env: {
       PORT: "4300",
       DATA_MODE: "demo",
+      ACCOUNT_STORE: "memory",
       JWT_SECRET: "launch-test-only-secret-not-for-production-123456",
       EMAIL_PROVIDER: "test",
     },

@@ -9,6 +9,11 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
+
+  /** The server's machine-readable reason, e.g. "EMAIL_NOT_VERIFIED". */
+  get code(): string | undefined {
+    return (this.details as { error?: { code?: string } } | undefined)?.error?.code;
+  }
 }
 
 const TOKEN_KEY = "aegis.auth.token";
@@ -48,6 +53,10 @@ export async function apiRequest<T>(path: string, init?: RequestInit, retried = 
   const response = await fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
     ...init,
     headers,
+  }).catch((cause: unknown) => {
+    if (init?.signal?.aborted) throw cause;
+    // The browser's own text ("Failed to fetch", "Load failed") tells people nothing.
+    throw new ApiError("Cannot reach the AeroGuard server. Check that it is running.", 0);
   });
   if (response.status === 401 && !path.startsWith("/auth/") && token) {
     if (!retried && (await reauthenticateOnce())) return apiRequest<T>(path, init, true);

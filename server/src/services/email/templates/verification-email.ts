@@ -14,7 +14,7 @@ export function verificationEmail(input: {
   expiresMinutes: number;
 }) {
   const subject = "Verify your AeroGuard account";
-  const text = `Hello ${input.displayName ?? "there"},\n\nYour AeroGuard account has been created by an administrator.\n\nVerify your email address by opening this secure link:\n\n${input.verificationUrl}\n\nThis link expires in ${input.expiresMinutes} minutes and can be used only once.\n\nIf you did not expect this account, contact the system administrator.\n\nAeroGuard`;
+  const text = `Hello ${input.displayName ?? "there"},\n\nAn AeroGuard account was created with this email address.\n\nConfirm that it is yours by opening this secure link:\n\n${input.verificationUrl}\n\nThis link expires in ${input.expiresMinutes} minutes and can be used only once.\n\nIf you did not ask for this account, ignore this email.\n\nAeroGuard`;
   const html = `<!doctype html>
 <html lang="en">
   <body style="margin:0;background:#07111f;color:#eaf6ff;font-family:Arial,sans-serif">
@@ -23,10 +23,10 @@ export function verificationEmail(input: {
         <h1 style="margin:0 0 8px;color:#22d3ee;font-size:26px">AeroGuard</h1>
         <p style="margin:0 0 24px;color:#9db8d3">Account Verification</p>
         <p>Hello ${escapeHtml(input.displayName ?? "there")},</p>
-        <p>Your account has been created by an administrator. Please verify your email address to continue.</p>
+        <p>An AeroGuard account was created with this email address. Please confirm that it is yours.</p>
         <p style="margin:28px 0"><a href="${escapeHtml(input.verificationUrl)}" style="display:inline-block;background:#22d3ee;color:#07111f;text-decoration:none;font-weight:bold;padding:13px 20px;border-radius:6px">Verify email address</a></p>
         <p style="color:#9db8d3;font-size:14px">This secure link expires in ${input.expiresMinutes} minutes and can be used only once.</p>
-        <p style="color:#9db8d3;font-size:14px">If you did not expect this account, contact the system administrator.</p>
+        <p style="color:#9db8d3;font-size:14px">If you did not ask for this account, ignore this email.</p>
       </div>
     </div>
   </body>

@@ -4,6 +4,7 @@ import { fileURLToPath, URL } from "node:url";
 // Unit/API tests never inherit live providers or developer secrets from .env.
 process.env.NODE_ENV = "test";
 process.env.DATA_MODE = "demo";
+process.env.ACCOUNT_STORE = "memory";
 // Supertest binds ephemeral listeners itself; this valid unused configuration
 // value is never opened by the unit/API suite.
 process.env.PORT = "4199";

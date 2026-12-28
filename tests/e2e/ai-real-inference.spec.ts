@@ -93,7 +93,7 @@ test("detects a person with no internet access (model, runtime and fonts are bun
   expect(external).toEqual([]);
 });
 
-test("one-click flood video runs real person detection", async ({ page, request }) => {
+test("both bundled flood videos run real person detection", async ({ page, request }) => {
   test.setTimeout(120_000);
   const login = await request.post("http://127.0.0.1:4100/api/auth/login", {
     data: { email: "operator@aegis.local", password: "AegisDemo!2026" },
@@ -107,6 +107,15 @@ test("one-click flood video runs real person detection", async ({ page, request 
   }, session.data);
   await page.goto("/detection");
   await page.getByRole("button", { name: "Try flood video" }).click();
+  await expect(page.getByText(/Person · \d+(\.\d+)?% AI confidence/).first()).toBeVisible({
+    timeout: 90_000,
+  });
+  await expect(page.getByText(/AI-generated demo video/).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Change source" }).click();
+  await page.getByRole("menuitem", { name: /Real rescue video/ }).click();
+  await expect(page.getByText(/Indian Air Force/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Scan for people" }).last().click();
   await expect(page.getByText(/Person · \d+(\.\d+)?% AI confidence/).first()).toBeVisible({
     timeout: 90_000,
   });

@@ -54,15 +54,9 @@ import type {
   VerificationStatus,
 } from "./types";
 import { detectRelevantObjects, detectorModelInfo } from "./yolo-detector";
+import { DEMO_CLIP, REAL_CLIP, type FloodClip } from "@/lib/demo-footage";
 import { cameraErrorMessage, validateMediaFile } from "./media-validation";
 
-/** Bundled flood clip (Indian Air Force, GODL-India) and the part of it that shows the rescue. */
-const FLOOD_SAMPLE = {
-  url: "/samples/flood-rescue.webm",
-  start: 12,
-  end: 43,
-  credit: "Footage: Indian Air Force / Govt. of India, Chitravati river floods (GODL-India)",
-};
 const MIN_REASON_LENGTH = 15;
 
 const activityLabel = {
@@ -463,22 +457,35 @@ export function RescueDetectionStudio() {
     }
   };
 
-  // One-click demo: real AI analysis of a real flood rescue clip, no camera or upload needed.
+  // One-click demo: real AI analysis of a bundled flood clip, no camera or upload needed.
   // With autoplay off the clip waits on its first frame for "Scan for people".
-  const loadSample = async (autoplay = true) => {
+  const loadSample = async (autoplay = true, clip: FloodClip = DEMO_CLIP) => {
     setError(undefined);
     try {
-      const response = await fetch(FLOOD_SAMPLE.url);
+      const response = await fetch(clip.url);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const blob = await response.blob();
       await loadFile(
-        new File([blob], "flood-rescue.webm", { type: "video/webm" }),
-        { start: FLOOD_SAMPLE.start, end: FLOOD_SAMPLE.end, credit: FLOOD_SAMPLE.credit },
+        new File([blob], clip.url.split("/").at(-1)!, {
+          type: clip.url.endsWith(".mp4") ? "video/mp4" : "video/webm",
+        }),
+        clip,
         autoplay,
       );
     } catch {
       setError("The flood video could not be loaded. Upload an image or video instead.");
     }
+  };
+
+  /** Bundled clips loop. The end can arrive before the loop above has seen it. */
+  const onVideoEnded = () => {
+    const video = videoRef.current;
+    const clip = clipRef.current;
+    if (!video || !clip) return stop();
+    video.currentTime = clip.start;
+    void video.play().then(() => {
+      animationRef.current = requestAnimationFrame(renderLoop);
+    });
   };
 
   /** The one main action: start scanning the loaded video, or load the flood video and scan it. */
@@ -515,11 +522,7 @@ export function RescueDetectionStudio() {
     animationRef.current = requestAnimationFrame(renderLoop);
   };
 
-  const loadFile = async (
-    file: File,
-    clip?: { start: number; end: number; credit: string },
-    autoplay = true,
-  ) => {
+  const loadFile = async (file: File, clip?: FloodClip, autoplay = true) => {
     // A newer load (or the guided demo) wins; an older one stops at its next await.
     const loadId = ++loadIdRef.current;
     const current = () => loadId === loadIdRef.current;
@@ -860,7 +863,10 @@ export function RescueDetectionStudio() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
               <DropdownMenuItem onSelect={() => void loadSample(false)}>
-                <Film /> Recorded flood video
+                <Film /> Demo flood video (AI-generated)
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void loadSample(false, REAL_CLIP)}>
+                <Film /> Real rescue video (Air Force)
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void startCamera()}>
                 <Camera /> Live camera
@@ -922,7 +928,7 @@ export function RescueDetectionStudio() {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <section className="panel self-start overflow-hidden" aria-label="Video being scanned">
           <div className="relative aspect-video max-h-[68vh] bg-black">
-            <video ref={videoRef} className="hidden" muted playsInline onEnded={stop} />
+            <video ref={videoRef} className="hidden" muted playsInline onEnded={onVideoEnded} />
             <img ref={imageRef} className="hidden" alt="Uploaded detection source" />
             <canvas ref={canvasRef} className="absolute inset-0 size-full object-contain" />
 
@@ -965,7 +971,7 @@ export function RescueDetectionStudio() {
                   </span>
                   <span className="text-xl font-semibold drop-shadow">Scan for people</span>
                   <span className="text-sm text-white/80 drop-shadow">
-                    Recorded flood video · the AI runs on this device
+                    The detection AI runs live on this device
                   </span>
                 </button>
               </div>

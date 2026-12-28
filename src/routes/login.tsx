@@ -1,372 +1,319 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
-import { Loader2, PackageCheck, ScanSearch, UserCheck } from "lucide-react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState, type ReactNode } from "react";
+import { Loader2, MailCheck } from "lucide-react";
+import {
+  AUTH_FIELD,
+  AUTH_LINK,
+  AuthMessage,
+  AuthPage,
+  isStrongPassword,
+  PasswordField,
+} from "@/components/aegis/auth-page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useAuth } from "@/lib/auth-context";
-import { runtimeConfig } from "@/config/runtime";
-import { authService } from "@/services/api/auth-service";
+import { SESSION_ENDED_KEY, useAuth } from "@/lib/auth-context";
+import { ApiError } from "@/services/api/api-client";
+import { authService, type AuthUser } from "@/services/api/auth-service";
+
+type View = "sign-in" | "sign-up" | "check-email" | "forgot" | "reset";
+type RequestedRole = "observer" | "operator" | "commander";
 
 export const Route = createFileRoute("/login")({
   head: () => ({ meta: [{ title: "Sign in — AeroGuard" }] }),
   component: LoginPage,
 });
 
-const STEPS = [
-  { icon: ScanSearch, title: "Scout finds", text: "On-device AI spots people in the flood video." },
-  {
-    icon: UserCheck,
-    title: "Human confirms",
-    text: "An operator checks each person before anything flies.",
-  },
-  {
-    icon: PackageCheck,
-    title: "Courier delivers",
-    text: "A second drone drops the right kit where they are.",
-  },
-];
+const TITLES: Record<View, string> = {
+  "sign-in": "Sign in",
+  "sign-up": "Create an account",
+  "check-email": "Confirm your email",
+  forgot: "Reset your password",
+  reset: "Choose a new password",
+};
 
-const FIELD = "mb-4 block text-sm font-medium";
+const ROLES: Record<RequestedRole, string> = {
+  observer: "Observer: watch rescues",
+  operator: "Operator: confirm people and plan missions",
+  commander: "Commander: also approve and send deliveries",
+};
 
 function LoginPage() {
   const { login, demoLogin } = useAuth();
   const navigate = useNavigate();
-  // Demo credentials are pre-filled only in local dev builds, never in production bundles.
-  const [email, setEmail] = useState(import.meta.env.DEV ? "operator@aegis.local" : "");
-  const [password, setPassword] = useState(import.meta.env.DEV ? "AegisDemo!2026" : "");
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [recovery, setRecovery] = useState(false);
-  const [registering, setRegistering] = useState(false);
-  const [registrationCreated, setRegistrationCreated] = useState(false);
+  const [view, setView] = useState<View>("sign-in");
+  const [options, setOptions] = useState({ signUp: false, demo: false });
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [repeated, setRepeated] = useState("");
   const [name, setName] = useState("");
-  const [requestedRole, setRequestedRole] = useState<"observer" | "operator" | "commander">(
-    "observer",
-  );
-  const [resetRequested, setResetRequested] = useState(false);
+  const [requestedRole, setRequestedRole] = useState<RequestedRole>("observer");
   const [code, setCode] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const demo = runtimeConfig.defaultDataMode === "demo";
+  const [preview, setPreview] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [unconfirmed, setUnconfirmed] = useState(false);
 
-  const run = async (action: () => Promise<import("@/services/api/auth-service").AuthUser>) => {
+  useEffect(() => {
+    if (window.sessionStorage.getItem(SESSION_ENDED_KEY)) {
+      window.sessionStorage.removeItem(SESSION_ENDED_KEY);
+      setNotice("Your session ended. Sign in again to continue.");
+    }
+    authService
+      .options()
+      .then(setOptions)
+      .catch((cause: unknown) => setError(messageOf(cause)));
+  }, []);
+
+  const show = (next: View, message?: string) => {
+    setView(next);
+    setNotice(message);
+    setError(undefined);
+    setUnconfirmed(false);
+    setPreview(undefined);
+    setPassword("");
+    setRepeated("");
+    setCode("");
+  };
+
+  /** Runs one request at a time and shows what went wrong. */
+  const attempt = async (action: () => Promise<void>) => {
     setBusy(true);
     setError(undefined);
+    setNotice(undefined);
+    setUnconfirmed(false);
     try {
-      const nextUser = await action();
-      await navigate({
-        to: nextUser.mustChangePassword
-          ? "/change-password"
-          : nextUser.role === "admin"
-            ? "/admin"
-            : "/dashboard",
-      });
+      await action();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Login failed");
+      setError(messageOf(cause));
+      setUnconfirmed(cause instanceof ApiError && cause.code === "EMAIL_NOT_VERIFIED");
     } finally {
       setBusy(false);
     }
   };
 
-  const runRecovery = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      if (!resetRequested) {
-        await authService.requestPasswordReset(email);
-        setResetRequested(true);
-      } else {
-        await authService.resetPassword(email, code, newPassword);
-        setRecovery(false);
-        setResetRequested(false);
-        setPassword("");
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Recovery request failed");
-    } finally {
-      setBusy(false);
-    }
+  const enter = async (user: AuthUser) => {
+    await navigate({
+      to: user.mustChangePassword
+        ? "/change-password"
+        : user.role === "admin"
+          ? "/admin"
+          : "/dashboard",
+    });
   };
 
-  const runRegistration = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      if (!registrationCreated) {
-        const result = await authService.register({
-          name,
-          email,
-          password,
-          requestedRole,
-        });
-        setRegistrationCreated(true);
+  const checkNewPassword = () => {
+    if (!isStrongPassword(password)) throw new Error("The password does not meet every rule yet.");
+    if (password !== repeated) throw new Error("The two passwords are not the same.");
+  };
+
+  const submit = () =>
+    attempt(async () => {
+      if (view === "sign-in") await enter(await login(email, password));
+      else if (view === "sign-up") {
+        checkNewPassword();
+        const result = await authService.register({ name, email, password, requestedRole });
+        show("check-email");
+        setPreview(result.previewUrl);
         if (!result.emailSent)
-          setError("Account created, but email delivery must be configured by an administrator.");
+          setError("Your account was created, but the email could not be sent. Send it again.");
+      } else if (view === "check-email") {
+        const result = await authService.resendVerification(email);
+        setPreview(result.previewUrl);
+        setNotice(result.message);
+      } else if (view === "forgot") {
+        const result = await authService.requestPasswordReset(email);
+        show("reset", `If ${email} has an account, a six-digit code is on its way.`);
+        setPreview(result.previewCode);
       } else {
-        const result = await authService.verifyRegistration(email, code);
-        setError(result.message);
+        checkNewPassword();
+        await authService.resetPassword(email, code, password);
+        show("sign-in", "Your password was changed. Sign in with the new one.");
       }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Registration failed");
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const heading = registering
-    ? registrationCreated
-      ? "Check your email"
-      : "Create an account"
-    : recovery
-      ? "Reset your password"
-      : "Sign in";
-  const subheading = registering
-    ? registrationCreated
-      ? `Enter the six-digit code sent to ${email}.`
-      : "An administrator approves new accounts and their role."
-    : recovery
-      ? resetRequested
-        ? "Enter the code from your email and choose a new password."
-        : "We will email you a six-digit code."
-      : "Open AeroGuard mission control.";
-  const submitLabel = registering
-    ? registrationCreated
-      ? "Verify email"
-      : "Create account"
-    : recovery
-      ? resetRequested
-        ? "Reset password"
-        : "Send reset code"
-      : "Sign in";
+  const text: Record<View, ReactNode> = {
+    "sign-in": "Open AeroGuard mission control.",
+    "sign-up": "Confirm your email, then an administrator approves your account.",
+    "check-email": (
+      <>
+        We sent a link to <b className="font-medium text-foreground">{email}</b>. Open it, then wait
+        for an administrator to approve your account.
+      </>
+    ),
+    forgot: "We will email you a six-digit code.",
+    reset: "Enter the code from the email and your new password.",
+  };
+  const submitLabel: Record<View, string> = {
+    "sign-in": "Sign in",
+    "sign-up": "Create account",
+    "check-email": "Send the link again",
+    forgot: "Send code",
+    reset: "Change password",
+  };
 
   return (
-    <div className="grid min-h-screen bg-background lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-      <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-border bg-surface p-10 lg:flex">
-        <div aria-hidden className="tech-grid pointer-events-none absolute inset-0 opacity-50" />
-        <Link to="/" className="relative flex w-fit items-center gap-3">
-          <img src="/brand/aeroguard-icon.png" alt="" className="size-10 rounded-md object-cover" />
-          <span className="text-lg font-semibold">AeroGuard</span>
-        </Link>
-        <div className="relative max-w-md">
-          <h2 className="text-3xl font-semibold leading-tight tracking-tight">
-            Find people stranded in floods. Drop the right kit where they are.
-          </h2>
-          <ol className="mt-8 space-y-5">
-            {STEPS.map(({ icon: Icon, title, text }, index) => (
-              <li key={title} className="flex gap-4">
-                <span className="grid size-10 shrink-0 place-items-center rounded-full border border-border bg-card text-primary">
-                  <Icon className="size-5" aria-hidden />
-                </span>
-                <span>
-                  <span className="block font-medium">
-                    {index + 1}. {title}
-                  </span>
-                  <span className="block text-sm text-muted-foreground">{text}</span>
-                </span>
-              </li>
-            ))}
-          </ol>
-        </div>
-        <p className="relative text-sm text-muted-foreground">
-          The AI runs in the browser. Every drop is approved by a person.
-        </p>
-      </aside>
+    <AuthPage title={TITLES[view]} text={text[view]}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        {notice && <AuthMessage tone="success">{notice}</AuthMessage>}
 
-      <main className="grid place-items-center p-6">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (registering) void runRegistration();
-            else if (recovery) void runRecovery();
-            else void run(() => login(email, password));
-          }}
-          className="w-full max-w-sm"
-        >
-          <Link to="/" className="mb-8 flex w-fit items-center gap-3 lg:hidden">
-            <img
-              src="/brand/aeroguard-icon.png"
-              alt=""
-              className="size-10 rounded-md object-cover"
-            />
-            <span className="text-lg font-semibold">AeroGuard</span>
-          </Link>
-          <div className="mb-6">
-            <span
-              className={
-                demo
-                  ? "mb-3 inline-block rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning"
-                  : "mb-3 inline-block rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 text-xs font-medium text-success"
-              }
-            >
-              {demo ? "Simulation mode" : "Live mode"}
-            </span>
-            <h1 className="text-2xl font-semibold tracking-tight">{heading}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{subheading}</p>
+        {view === "check-email" && (
+          <div className="mb-4 grid place-items-center rounded-md border border-border bg-card py-6">
+            <MailCheck className="size-10 text-primary" aria-hidden />
           </div>
+        )}
+        {preview && (
+          <div className="mb-4 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
+            <p>Test mode on this computer: no email was sent.</p>
+            {view === "check-email" ? (
+              <a href={preview} className="mt-1 inline-block font-semibold text-primary underline">
+                Open the confirmation link
+              </a>
+            ) : (
+              <p className="mt-1">
+                Your code is <b className="num">{preview}</b>
+              </p>
+            )}
+          </div>
+        )}
 
-          {registering && !registrationCreated && (
-            <label className={FIELD}>
-              Full name
-              <Input
-                aria-label="Full name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                className="mt-1.5 h-10"
-                autoComplete="name"
-                required
-                minLength={2}
-              />
-            </label>
-          )}
-          <label className={FIELD}>
+        {view === "sign-up" && (
+          <label className={AUTH_FIELD}>
+            Full name
+            <Input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              className="mt-1.5 h-10"
+              autoComplete="name"
+              required
+              minLength={2}
+              maxLength={120}
+            />
+          </label>
+        )}
+        {view !== "check-email" && view !== "reset" && (
+          <label className={AUTH_FIELD}>
             Email
             <Input
-              aria-label="Email"
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(event) => setEmail(event.target.value)}
               className="mt-1.5 h-10"
               autoComplete="email"
               required
             />
           </label>
-          {!recovery && (!registering || !registrationCreated) && (
-            <label className={FIELD}>
-              Password
-              <Input
-                aria-label="Password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="mt-1.5 h-10"
-                autoComplete={registering ? "new-password" : "current-password"}
-                required
-                minLength={12}
-                maxLength={128}
-                pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{12,128}"
-              />
-              {registering && (
-                <span className="mt-1.5 block text-sm font-normal text-muted-foreground">
-                  Use 12 or more characters with upper and lower case letters, a number and a
-                  symbol.
-                </span>
-              )}
-            </label>
-          )}
-          {registering && !registrationCreated && (
-            <label className={FIELD}>
-              Requested role
-              <select
-                aria-label="Requested role"
-                value={requestedRole}
-                onChange={(event) => setRequestedRole(event.target.value as typeof requestedRole)}
-                className="mt-1.5 h-10 w-full rounded-md border border-input bg-transparent px-3 text-sm"
+        )}
+        {view === "reset" && (
+          <label className={AUTH_FIELD}>
+            Six-digit code
+            <Input
+              value={code}
+              onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              className="num mt-1.5 h-10 tracking-[0.3em]"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              title="Six digits"
+              required
+            />
+          </label>
+        )}
+        {view === "sign-in" && (
+          <PasswordField label="Password" value={password} onChange={setPassword} />
+        )}
+        {(view === "sign-up" || view === "reset") && (
+          <>
+            <PasswordField label="New password" value={password} onChange={setPassword} isNew />
+            <PasswordField label="Repeat password" value={repeated} onChange={setRepeated} />
+          </>
+        )}
+        {view === "sign-up" && (
+          <label className={AUTH_FIELD}>
+            Role you need
+            <select
+              value={requestedRole}
+              onChange={(event) => setRequestedRole(event.target.value as RequestedRole)}
+              className="mt-1.5 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+            >
+              {Object.entries(ROLES).map(([role, label]) => (
+                <option key={role} value={role}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {error && (
+          <AuthMessage tone="error">
+            {error}
+            {unconfirmed && (
+              <button
+                type="button"
+                className="mt-1 block font-semibold underline"
+                onClick={() => show("check-email")}
               >
-                <option value="observer">Observer</option>
-                <option value="operator">Operator</option>
-                <option value="commander">Commander</option>
-              </select>
-              <span className="mt-1.5 block text-sm font-normal text-muted-foreground">
-                An administrator must approve it. Administrator cannot be chosen here.
-              </span>
-            </label>
+                Get a new link
+              </button>
+            )}
+          </AuthMessage>
+        )}
+        <Button
+          type="submit"
+          size="lg"
+          variant={view === "check-email" ? "outline" : "default"}
+          disabled={busy}
+          className="w-full"
+        >
+          {busy && <Loader2 className="animate-spin" aria-hidden />}
+          {submitLabel[view]}
+        </Button>
+        {view === "sign-in" && options.demo && (
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            disabled={busy}
+            onClick={() => void attempt(async () => enter(await demoLogin("commander")))}
+            className="mt-2 w-full"
+          >
+            Try the demo without an account
+          </Button>
+        )}
+
+        <div className="mt-5 flex flex-wrap justify-between gap-x-4 gap-y-2">
+          {view !== "sign-in" && (
+            <button type="button" className={AUTH_LINK} onClick={() => show("sign-in")}>
+              Back to sign in
+            </button>
           )}
-          {registering && registrationCreated && (
-            <label className={FIELD}>
-              Email verification code
-              <Input
-                aria-label="Registration verification code"
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                className="num mt-1.5 h-10 tracking-[0.3em]"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                required
-              />
-            </label>
-          )}
-          {recovery && resetRequested && (
+          {view === "sign-in" && options.signUp && (
             <>
-              <label className={FIELD}>
-                Six-digit code
-                <Input
-                  aria-label="Reset code"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  className="num mt-1.5 h-10 tracking-[0.3em]"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  required
-                />
-              </label>
-              <label className={FIELD}>
-                New password
-                <Input
-                  aria-label="New password"
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="mt-1.5 h-10"
-                  autoComplete="new-password"
-                  minLength={12}
-                  required
-                />
-              </label>
+              <button type="button" className={AUTH_LINK} onClick={() => show("sign-up")}>
+                Create an account
+              </button>
+              <button type="button" className={AUTH_LINK} onClick={() => show("forgot")}>
+                Forgot password?
+              </button>
             </>
           )}
-          {error && (
-            <p
-              role="alert"
-              className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            >
-              {error}
-            </p>
-          )}
-          <Button type="submit" size="lg" disabled={busy} className="w-full">
-            {busy && <Loader2 className="animate-spin" aria-hidden />}
-            {submitLabel}
-          </Button>
-          {demo && !registering && !recovery && (
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              disabled={busy}
-              onClick={() => void run(() => demoLogin())}
-              className="mt-2 w-full"
-            >
-              Continue as demo operator
-            </Button>
-          )}
-          {!demo && !registering && (
-            <button
-              type="button"
-              onClick={() => {
-                setRecovery((value) => !value);
-                setResetRequested(false);
-                setError(undefined);
-              }}
-              className="mt-4 w-full text-sm text-primary underline-offset-4 hover:underline"
-            >
-              {recovery ? "Back to sign in" : "Forgot password?"}
+          {view === "reset" && (
+            <button type="button" className={AUTH_LINK} onClick={() => show("forgot")}>
+              Send another code
             </button>
           )}
-          {registering && registrationCreated && (
-            <button
-              type="button"
-              onClick={() =>
-                void authService
-                  .resendRegistrationCode(email)
-                  .then(() => setError("A new code was requested."))
-              }
-              className="mt-4 w-full text-sm text-muted-foreground underline-offset-4 hover:underline"
-            >
-              Resend verification email
-            </button>
-          )}
-        </form>
-      </main>
-    </div>
+        </div>
+      </form>
+    </AuthPage>
   );
+}
+
+function messageOf(cause: unknown) {
+  return cause instanceof Error ? cause.message : "Something went wrong. Please try again.";
 }

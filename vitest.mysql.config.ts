@@ -12,7 +12,7 @@ process.env.EMAIL_PROVIDER = "test";
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["server/integration-tests/mysql-persistence.test.ts"],
+    include: ["server/integration-tests/**/*.test.ts"],
     fileParallelism: false,
   },
 });

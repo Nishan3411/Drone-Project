@@ -20,7 +20,7 @@ describe("admin and operations separation", () => {
     observer = (await login("observer@aegis.local")).body.data.token;
   });
 
-  it("disables public registration", async () => {
+  it("does not take sign-ups without a database", async () => {
     await supertest(app)
       .post("/api/auth/register")
       .send({
@@ -29,7 +29,7 @@ describe("admin and operations separation", () => {
         password: "StrongPass!2026",
         requestedRole: "operator",
       })
-      .expect(403);
+      .expect(409);
   });
 
   it("denies user management to operational users", async () => {

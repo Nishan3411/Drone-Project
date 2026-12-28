@@ -3,6 +3,8 @@ import { authService, type AuthUser } from "@/services/api/auth-service";
 import { authToken, SESSION_EXPIRED_EVENT, setReauthenticator } from "@/services/api/api-client";
 
 const USER_KEY = "aegis.auth.user";
+/** Set when the server ended the session, so the sign-in page can say why it appeared. */
+export const SESSION_ENDED_KEY = "aegis.auth.ended";
 
 function storedUser() {
   if (typeof window === "undefined" || !authToken.get()) return null;
@@ -40,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return true;
       });
     const expired = () => {
+      window.sessionStorage.setItem(SESSION_ENDED_KEY, "1");
       window.sessionStorage.removeItem(USER_KEY);
       setUser(null);
     };

@@ -79,6 +79,7 @@ const userColumns: Record<string, string> = {
   email_verified_at: "DATETIME(3)",
   must_change_password: "BOOLEAN NOT NULL DEFAULT TRUE",
   created_by: "CHAR(36)",
+  requested_role: "ENUM('observer','operator','commander')",
 };
 for (const [column, definition] of Object.entries(userColumns)) {
   const [rows] = await connection.query<mysql.RowDataPacket[]>(

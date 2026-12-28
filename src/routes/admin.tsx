@@ -109,7 +109,7 @@ function AdminDashboard() {
     () => ({
       total: users.length,
       active: users.filter((u) => u.status === "ACTIVE").length,
-      pending: users.filter((u) => u.status === "PENDING_EMAIL_VERIFICATION").length,
+      "to approve": users.filter((u) => u.status === "EMAIL_VERIFIED").length,
       operators: users.filter((u) => u.role === "operator").length,
       observers: users.filter((u) => u.role === "observer").length,
       commanders: users.filter((u) => u.role === "commander").length,
@@ -172,12 +172,16 @@ function AdminDashboard() {
   };
   const suspend = async (account: AdminUser) => {
     if (account.role === "admin") return;
-    await adminService.updateUser({
-      ...account,
-      role: account.role === "unassigned" ? "observer" : account.role,
-      status: "SUSPENDED",
-    });
-    await refresh();
+    try {
+      await adminService.updateUser({
+        ...account,
+        role: account.role === "unassigned" ? "observer" : account.role,
+        status: "SUSPENDED",
+      });
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Unable to suspend user");
+    }
   };
   const deleteSuspendedUser = async () => {
     if (!deleteTarget || deleteConfirmation !== "DELETE") return;
@@ -351,6 +355,7 @@ function AdminDashboard() {
                     <td className="p-2">
                       {account.status === "EMAIL_VERIFIED" ? (
                         <select
+                          aria-label={`Approve ${account.displayName} as`}
                           defaultValue=""
                           onChange={(e) =>
                             void assign(
@@ -361,7 +366,9 @@ function AdminDashboard() {
                           className="bg-background p-1"
                         >
                           <option value="" disabled>
-                            Assign role
+                            {account.requestedRole
+                              ? `Approve (asked for ${account.requestedRole})`
+                              : "Approve as…"}
                           </option>
                           <option value="operator">Operator</option>
                           <option value="observer">Observer</option>
@@ -379,16 +386,32 @@ function AdminDashboard() {
                           Suspend
                         </button>
                       ) : account.status === "SUSPENDED" ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDeleteConfirmation("");
-                            setDeleteTarget(account);
-                          }}
-                          className="inline-flex items-center gap-1 font-semibold text-destructive"
-                        >
-                          <Trash2 className="size-3" /> Delete User
-                        </button>
+                        <span className="flex flex-wrap gap-x-3 gap-y-1">
+                          {account.emailVerifiedAt && account.role !== "admin" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void assign(
+                                  account,
+                                  account.role as "operator" | "observer" | "commander",
+                                )
+                              }
+                              className="text-primary"
+                            >
+                              Reactivate
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteConfirmation("");
+                              setDeleteTarget(account);
+                            }}
+                            className="inline-flex items-center gap-1 font-semibold text-destructive"
+                          >
+                            <Trash2 className="size-3" /> Delete User
+                          </button>
+                        </span>
                       ) : (
                         "—"
                       )}

@@ -1,62 +1,73 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { authService } from "@/services/api/auth-service";
+import { Loader2 } from "lucide-react";
+import {
+  AUTH_LINK,
+  AuthMessage,
+  AuthPage,
+  isStrongPassword,
+  PasswordField,
+} from "@/components/aegis/auth-page";
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
+import { authService } from "@/services/api/auth-service";
 
-export const Route = createFileRoute("/change-password")({ component: ChangePassword });
+export const Route = createFileRoute("/change-password")({
+  head: () => ({ meta: [{ title: "Choose your password — AeroGuard" }] }),
+  component: ChangePassword,
+});
+
+/** First sign-in with an account an administrator made: its password has to be replaced. */
 function ChangePassword() {
-  const { user, logout } = useAuth();
+  const { user, login, logout } = useAuth();
   const navigate = useNavigate();
-  const [currentPassword, setCurrent] = useState("");
-  const [newPassword, setNext] = useState("");
-  const [error, setError] = useState("");
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [repeated, setRepeated] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const save = async () => {
+    if (!user) return;
+    setError(undefined);
+    if (!isStrongPassword(next)) return setError("The password does not meet every rule yet.");
+    if (next !== repeated) return setError("The two passwords are not the same.");
+    setBusy(true);
+    try {
+      await authService.changePassword(current, next);
+      // Changing the password ends every session, so start a fresh one.
+      const refreshed = await login(user.email, next);
+      await navigate({ to: refreshed.role === "admin" ? "/admin" : "/dashboard" });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The password could not be changed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="grid min-h-screen place-items-center bg-background p-4">
+    <AuthPage
+      title="Choose your password"
+      text={`${user?.email ?? "Your account"} was set up by an administrator. Replace the password they gave you.`}
+    >
       <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          setError("");
-          void authService
-            .changePassword(currentPassword, newPassword)
-            .then(async () => {
-              await logout();
-              await navigate({ to: "/login" });
-            })
-            .catch((x: unknown) =>
-              setError(x instanceof Error ? x.message : "Password change failed"),
-            );
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
         }}
-        className="w-full max-w-sm rounded border border-primary/30 bg-card p-6"
       >
-        <h1 className="font-display text-xl font-bold">Change temporary password</h1>
-        <p className="mb-4 mt-1 text-xs text-muted-foreground">
-          {user?.email} must choose a private password before dashboard access.
-        </p>
-        <input
-          aria-label="Current password"
-          type="password"
-          placeholder="Initial password"
-          value={currentPassword}
-          onChange={(e) => setCurrent(e.target.value)}
-          required
-          className="mb-3 w-full rounded border border-border bg-background p-2"
-        />
-        <input
-          aria-label="New password"
-          type="password"
-          placeholder="New strong password"
-          value={newPassword}
-          onChange={(e) => setNext(e.target.value)}
-          required
-          minLength={12}
-          pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{12,128}"
-          className="mb-3 w-full rounded border border-border bg-background p-2"
-        />
-        {error && <p className="mb-3 text-xs text-destructive">{error}</p>}
-        <button className="w-full rounded border border-primary/50 bg-primary/10 py-2 text-xs font-bold text-primary">
-          SAVE NEW PASSWORD
+        <PasswordField label="Password you were given" value={current} onChange={setCurrent} />
+        <PasswordField label="New password" value={next} onChange={setNext} isNew />
+        <PasswordField label="Repeat password" value={repeated} onChange={setRepeated} />
+        {error && <AuthMessage tone="error">{error}</AuthMessage>}
+        <Button type="submit" size="lg" disabled={busy} className="mb-5 w-full">
+          {busy && <Loader2 className="animate-spin" aria-hidden />}
+          Save and continue
+        </Button>
+        <button type="button" className={AUTH_LINK} onClick={() => void logout()}>
+          Sign out
         </button>
       </form>
-    </div>
+    </AuthPage>
   );
 }

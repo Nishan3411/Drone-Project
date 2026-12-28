@@ -42,7 +42,7 @@ function ModeCard() {
           <FlaskConical className="size-4 text-muted-foreground" /> Demo mode
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
-          Simulated drones and a recorded flood video. The AI detection itself is real.
+          Simulated drones and an AI-generated flood video. The person detection is real.
         </p>
         {user?.role === "commander" && (
           <button

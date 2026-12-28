@@ -63,8 +63,14 @@ const schema = z.object({
   OTP_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
   OTP_RESEND_LIMIT: z.coerce.number().int().min(1).max(10).default(3),
   OTP_RESEND_WINDOW_SECONDS: z.coerce.number().int().min(60).default(900),
-  AUTH_CODE_TTL_SECONDS: z.coerce.number().int().min(300).max(1800).default(600),
+  /** People open emails late, so a link lives longer than a typed code. */
+  EMAIL_LINK_EXPIRY_SECONDS: z.coerce.number().int().min(300).max(86400).default(3600),
   DATA_MODE: z.enum(["demo", "simulator", "live"]).default("demo"),
+  /**
+   * Where user accounts live. Outside demo mode that is always MySQL; demo mode can use MySQL
+   * accounts too (real sign-up and sign-in) while the rescue scenario itself stays a demo.
+   */
+  ACCOUNT_STORE: z.enum(["memory", "mysql"]).default("memory"),
   DRONE_PROVIDER: z.enum(["demo", "simulator", "live"]).optional(),
   SIMULATOR_DEVICE_ID: z.string().min(3).default("SIM-DRONE-001"),
   SIMULATOR_DEVICE_SECRET: z.string().min(24).default("development-simulator-secret-change-me"),
@@ -114,6 +120,7 @@ const configuredEmailProvider = (() => {
 function isPlaceholder(secret: string) {
   return /change-me|^replace-with/.test(secret);
 }
+const mysqlAccounts = parsed.DATA_MODE !== "demo" || parsed.ACCOUNT_STORE === "mysql";
 if (parsed.NODE_ENV === "production") {
   if (isPlaceholder(parsed.JWT_SECRET))
     throw new Error("Invalid production configuration: JWT_SECRET must be explicitly configured");
@@ -124,7 +131,11 @@ if (parsed.NODE_ENV === "production") {
     throw new Error(
       "Invalid production configuration: SIMULATOR_DEVICE_SECRET must be explicitly configured",
     );
-  if (parsed.DATA_MODE !== "demo" && (!parsed.DB_PASSWORD || isPlaceholder(parsed.DB_PASSWORD)))
+  if (mysqlAccounts && configuredEmailProvider === "test")
+    throw new Error(
+      "Invalid production configuration: accounts need a real EMAIL_PROVIDER to send sign-up and password emails",
+    );
+  if (mysqlAccounts && (!parsed.DB_PASSWORD || isPlaceholder(parsed.DB_PASSWORD)))
     throw new Error("Invalid production configuration: DB_PASSWORD must be explicitly configured");
 }
 const provider = parsed.DRONE_PROVIDER ?? parsed.DATA_MODE;
@@ -138,6 +149,7 @@ export const env = {
   ...parsed,
   CONFIGURED_DATA_MODE: parsed.DATA_MODE,
   DATA_MODE: parsed.DATA_MODE === "simulator" ? ("live" as const) : parsed.DATA_MODE,
+  MYSQL_ACCOUNTS: mysqlAccounts,
   DRONE_PROVIDER: provider,
   EMAIL_PROVIDER: configuredEmailProvider,
 };

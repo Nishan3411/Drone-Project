@@ -44,7 +44,7 @@ const STEPS = [
   },
 ] as const;
 
-/** First screen: what AeroGuard does, in one sentence, over real flood footage. */
+/** First screen: what AeroGuard does, in one sentence, over the demo flood video. */
 function Landing() {
   const { authenticated, user, demoLogin } = useAuth();
   const navigate = useNavigate();
@@ -130,7 +130,8 @@ function Landing() {
             </div>
             {demo && (
               <p className="mt-3 text-sm text-white/70">
-                About 70 seconds. Real AI on a recorded flood video; the drones are simulated.
+                About 70 seconds. The person detection is real; the flood video is AI-generated and
+                the drones are simulated.
               </p>
             )}
             {error && (

@@ -12,7 +12,7 @@ const digest = (code: string) => createHmac("sha256", env.JWT_SECRET).update(cod
 export async function issueChallenge(
   user: { id: string; email: string; displayName?: string },
   purpose: ChallengePurpose,
-) {
+): Promise<{ delivered: true; provider: string; previewUrl?: string; previewCode?: string }> {
   const recent = await repositories.auth.challengeCountSince(
     user.id,
     purpose,
@@ -29,7 +29,9 @@ export async function issueChallenge(
       ? randomBytes(32).toString("base64url")
       : String(randomInt(0, 1_000_000)).padStart(6, "0");
   const challengeId = randomUUID();
-  const expiresMinutes = Math.round(env.OTP_EXPIRY_SECONDS / 60);
+  const lifetimeSeconds =
+    purpose === "EMAIL_VERIFICATION" ? env.EMAIL_LINK_EXPIRY_SECONDS : env.OTP_EXPIRY_SECONDS;
+  const expiresMinutes = Math.round(lifetimeSeconds / 60);
   const verificationUrl = `${env.CLIENT_URL}/verify-email?user=${encodeURIComponent(user.id)}&token=${encodeURIComponent(secret)}`;
   const content =
     purpose === "EMAIL_VERIFICATION"
@@ -45,7 +47,7 @@ export async function issueChallenge(
     userId: user.id,
     purpose,
     secretHash: digest(secret),
-    expiresAt: new Date(Date.now() + env.OTP_EXPIRY_SECONDS * 1000),
+    expiresAt: new Date(Date.now() + lifetimeSeconds * 1000),
   });
 
   try {
@@ -59,10 +61,12 @@ export async function issueChallenge(
     return {
       delivered: true,
       provider: delivery.provider,
-      ...(env.LOCAL_EMAIL_PREVIEW && env.NODE_ENV === "development"
-        ? { previewUrl: verificationUrl }
+      // Development without an email provider: the message has nowhere to go, so the page shows it.
+      ...(env.LOCAL_EMAIL_PREVIEW && env.NODE_ENV === "development" && delivery.provider === "test"
+        ? purpose === "EMAIL_VERIFICATION"
+          ? { previewUrl: verificationUrl }
+          : { previewCode: secret }
         : {}),
-      ...(env.DATA_MODE === "demo" ? { demoCode: secret } : {}),
     };
   } catch (error) {
     await repositories.auth.deleteChallenge(challengeId);

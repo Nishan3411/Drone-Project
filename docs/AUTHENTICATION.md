@@ -1,6 +1,19 @@
 # Authentication and dashboard separation
 
-Public registration is disabled. The initial seeded administrator creates operational users from `/admin`. New accounts begin as `unassigned` and `PENDING_EMAIL_VERIFICATION`; a role cannot be assigned until the user opens the single-use email verification link. After verification, the administrator assigns Observer, Operator, or Commander and activates the account. The initial password must be changed at first login.
+Accounts live in MySQL whenever `DATA_MODE` is `simulator` or `live`, and also in demo mode with `ACCOUNT_STORE=mysql`. With `ACCOUNT_STORE=memory` only the built-in demo accounts exist and sign-up is hidden.
+
+1. **Sign up** at `/login`: name, email, password and the role the person needs. Administrator cannot be requested.
+2. **Confirm the email** with a single-use link, valid for one hour (`EMAIL_LINK_EXPIRY_SECONDS`). A newer link replaces the older one.
+3. **Approval:** an administrator sees the requested role in `/admin` and approves the account with a role.
+4. **Sign in.** Someone with the right password is told what is still missing (confirmation, approval, or a suspension). Anyone else only sees "Invalid email or password."
+
+Administrators can also create accounts in `/admin`. Those people confirm their email too, and replace the given password at first sign-in.
+
+**Forgot password:** a six-digit code is emailed, valid for five minutes. The answer is the same whether or not the account exists. A new password ends every open session.
+
+**Suspension** ends the person's sessions at once. An administrator can reactivate or delete a suspended account.
+
+**Test mode:** with `EMAIL_PROVIDER=test`, `LOCAL_EMAIL_PREVIEW=true` and `NODE_ENV=development`, no email is sent and the page shows the link or code instead, only to a browser on the same computer. A production server with real accounts refuses to start without a real email provider.
 
 ## Email Delivery Configuration
 
@@ -55,7 +68,7 @@ Provider acceptance is recorded as `VERIFICATION_EMAIL_SENT`; it does not by its
 
 - `/admin`: administrator-only user management, audit, health, and read-only monitoring.
 - `/dashboard`: shared operations experience for observer, operator, and commander.
-- `/verify-email`: consumes the secure verification link for an administrator-created account.
+- `/verify-email`: consumes the secure verification link for a new account.
 - `/change-password`: mandatory initial-password replacement.
 
 `/admin` is the only authoritative user-administration surface. Operational Settings contains only

@@ -13,6 +13,8 @@ export interface AdminUser extends AuthUser {
   lastLoginAt?: string | null;
   emailVerifiedAt?: string | null;
   createdAt?: string;
+  /** The role the person asked for when signing up; null when an administrator made the account. */
+  requestedRole?: "observer" | "operator" | "commander" | null;
   emailSent?: boolean;
   verificationPreviewUrl?: string;
 }

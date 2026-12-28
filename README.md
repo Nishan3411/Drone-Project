@@ -6,8 +6,8 @@ A scout drone's camera feeds an AI model that finds people stranded in flood wat
 each person. A courier drone then flies the right kit to their GPS position.
 
 **What is real and what is simulated:** the AI detection, the server, the sign-in, the approval steps
-and the route planning are real. The two drones and the kit drops are simulated, and the demo uses a
-recorded flood video. Detection accuracy on real disaster footage has not been measured. See
+and the route planning are real. The two drones and the kit drops are simulated, and the demo
+video is AI-generated (a real rescue video can be chosen on the AI detection page). Detection accuracy on real disaster footage has not been measured. See
 [docs/SIH_LIMITATIONS.md](docs/SIH_LIMITATIONS.md).
 
 ## Run it on your computer
@@ -93,8 +93,9 @@ Good to know before sharing a demo link:
 3. Set `DATA_MODE`, `DRONE_PROVIDER` and `VITE_DATA_MODE` to `simulator`, and `SIMULATOR_DEVICE_SECRET`
    to a random value of at least 24 characters. Restart both servers.
 
-New users are invited by an administrator and confirm their email address, so this mode needs an email
-provider: see [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md). `live` mode is reserved for a real drone
+To keep the demo scenario but use real accounts and sign-up, leave `DATA_MODE=demo` and set only
+`ACCOUNT_STORE=mysql`. New people confirm their email and then an administrator approves them; sending
+that email needs a provider: see [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md). `live` mode is reserved for a real drone
 and refuses to pretend that one is connected.
 
 ## Satellite map (optional)

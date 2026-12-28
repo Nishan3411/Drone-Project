@@ -16,6 +16,7 @@ export default defineConfig({
       env: {
         NODE_ENV: "test",
         DATA_MODE: "demo",
+        ACCOUNT_STORE: "memory",
         PORT: "4100",
         CLIENT_URL: "http://127.0.0.1:8180",
         JWT_SECRET: "e2e-test-only-secret-not-for-production-123456",

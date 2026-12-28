@@ -54,7 +54,39 @@ const missionWaypointSchema = z.object({
 
 export const apiRouter = Router();
 
-apiRouter.post("/auth/demo", (req, res) => {
+type AccountRole = (typeof demoStore.users)[number]["role"];
+
+/** An account by id, wherever accounts are stored. */
+async function findAccount(id: string) {
+  return env.MYSQL_ACCOUNTS
+    ? await repositories.auth.findUserById(id)
+    : demoStore.users.find((user) => user.id === id);
+}
+
+async function auditAccount(record: {
+  userId?: string;
+  role?: AccountRole;
+  action: string;
+  result: "SUCCESS" | "DENIED" | "FAILED";
+  metadata?: unknown;
+}) {
+  if (env.MYSQL_ACCOUNTS) await repositories.auth.audit(record);
+  else if (record.userId && record.role)
+    demoStore.auditEvents.unshift({
+      id: randomUUID(),
+      ...record,
+      userId: record.userId,
+      role: record.role,
+      occurredAt: new Date().toISOString(),
+      demo: true,
+    });
+}
+
+/** What the sign-in page can offer on this server. */
+apiRouter.get("/auth/options", (_req, res) => {
+  res.json({ data: { signUp: env.MYSQL_ACCOUNTS, demo: env.DATA_MODE === "demo" } });
+});
+apiRouter.post("/auth/demo", async (req, res) => {
   if (!demoAuthenticationAllowed(env.DATA_MODE))
     return res.status(403).json({
       error: {
@@ -66,232 +98,189 @@ apiRouter.post("/auth/demo", (req, res) => {
   const { role } = z
     .object({ role: z.enum(["observer", "operator", "commander"]).optional() })
     .parse(req.body ?? {});
-  const user =
+  const demoUser =
     (role && demoStore.users.find((candidate) => candidate.role === role)) || demoStore.users[0]!;
-  void issueAccessToken(user).then((token) => {
-    const { passwordHash: _passwordHash, ...safeUser } = user;
-    demoStore.auditEvents.unshift({
-      id: randomUUID(),
-      userId: user.id,
-      role: user.role,
-      action: "LOGIN",
-      result: "SUCCESS",
-      occurredAt: new Date().toISOString(),
-      demo: true,
+  const user = await findAccount(demoUser.id);
+  if (!user || user.status !== "ACTIVE")
+    return res.status(403).json({
+      error: {
+        code: "DEMO_ACCOUNT_UNAVAILABLE",
+        message: "The demo account is missing or suspended. Sign in with another account.",
+      },
     });
-    res.json({ data: { token, user: safeUser, mode: "demo" } });
-  });
+  const token = await issueAccessToken(user);
+  const { passwordHash: _passwordHash, ...safeUser } = user;
+  await auditAccount({ userId: user.id, role: user.role, action: "LOGIN", result: "SUCCESS" });
+  res.json({ data: { token, user: safeUser, mode: "demo" } });
 });
+
+const emailAddress = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.string().email("Enter a valid email address.").max(255));
+
+/** Why a person with the right password still cannot come in. */
+const SIGN_IN_BLOCKED = {
+  PENDING_EMAIL_VERIFICATION: {
+    code: "EMAIL_NOT_VERIFIED",
+    message: "Confirm your email address first. Open the link we sent you.",
+  },
+  EMAIL_VERIFIED: {
+    code: "AWAITING_APPROVAL",
+    message: "Your email is confirmed. An administrator still has to approve your account.",
+  },
+  SUSPENDED: {
+    code: "ACCOUNT_SUSPENDED",
+    message: "This account is suspended. Contact an administrator.",
+  },
+  DISABLED: {
+    code: "ACCOUNT_SUSPENDED",
+    message: "This account is disabled. Contact an administrator.",
+  },
+  LOCKED: {
+    code: "ACCOUNT_SUSPENDED",
+    message: "This account is locked. Contact an administrator.",
+  },
+} as const;
+// Checked when no account matches, so response time does not reveal which emails exist.
+const unknownAccountHash = hash(randomUUID(), 12);
+
 apiRouter.post("/auth/login", async (req, res) => {
   const credentials = z
-    .object({ email: z.string().email(), password: z.string().min(12).max(128) })
+    .object({ email: emailAddress, password: z.string().min(1).max(128) })
     .parse(req.body);
-  const user =
-    env.DATA_MODE === "live"
-      ? await repositories.auth.findUserByEmail(credentials.email.toLowerCase())
-      : demoStore.users.find((candidate) => candidate.email === credentials.email.toLowerCase());
-  if (
-    !user ||
-    user.status !== "ACTIVE" ||
-    !(await compare(credentials.password, user.passwordHash))
-  ) {
-    if (env.DATA_MODE === "live")
-      await repositories.auth.audit({ action: "LOGIN", result: "DENIED" });
+  const user = env.MYSQL_ACCOUNTS
+    ? await repositories.auth.findUserByEmail(credentials.email)
+    : demoStore.users.find((candidate) => candidate.email === credentials.email);
+  const passwordMatches = await compare(
+    credentials.password,
+    user?.passwordHash ?? (await unknownAccountHash),
+  );
+  if (!user || !passwordMatches) {
+    await auditAccount({ action: "LOGIN", result: "DENIED" });
     return res.status(401).json({
       error: { code: "INVALID_CREDENTIALS", message: "Invalid email or password." },
     });
   }
+  // Said only to someone who knows the password, so it reveals nothing to a stranger.
+  if (user.status !== "ACTIVE") {
+    await auditAccount({
+      userId: user.id,
+      role: user.role,
+      action: "LOGIN",
+      result: "DENIED",
+      metadata: { status: user.status },
+    });
+    return res.status(403).json({ error: SIGN_IN_BLOCKED[user.status] });
+  }
   const token = await issueAccessToken(user);
   const { passwordHash: _passwordHash, ...safeUser } = user;
-  if (env.DATA_MODE === "live")
-    await repositories.auth.audit({
-      userId: user.id,
-      role: user.role,
-      action: "LOGIN",
-      result: "SUCCESS",
-    });
-  else
-    demoStore.auditEvents.unshift({
-      id: randomUUID(),
-      userId: user.id,
-      role: user.role,
-      action: "LOGIN",
-      result: "SUCCESS",
-      occurredAt: new Date().toISOString(),
-      demo: true,
-    });
+  await auditAccount({ userId: user.id, role: user.role, action: "LOGIN", result: "SUCCESS" });
   res.json({ data: { token, user: safeUser, mode: env.CONFIGURED_DATA_MODE } });
 });
 const strongPassword = z
   .string()
-  .min(12)
+  .min(12, "Use at least 12 characters")
   .max(128)
   .regex(/[a-z]/, "Password requires a lowercase letter")
   .regex(/[A-Z]/, "Password requires an uppercase letter")
   .regex(/[0-9]/, "Password requires a number")
   .regex(/[^A-Za-z0-9]/, "Password requires a symbol");
 
+const accountsNeedDatabase = {
+  error: {
+    code: "ACCOUNTS_NEED_DATABASE",
+    message: "This server runs with demo accounts only. Set ACCOUNT_STORE=mysql to use real ones.",
+  },
+};
+const accountExists = {
+  error: {
+    code: "ACCOUNT_EXISTS",
+    message: "An account with this email already exists. Sign in instead.",
+  },
+};
+const isDuplicateEntry = (error: unknown) =>
+  (error as { code?: string } | null)?.code === "ER_DUP_ENTRY";
+
+/** Links and codes may only be shown on the developer's own computer. */
+const isOwnComputer = (req: Request) =>
+  ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
+
+/** Sends a sign-up link. A failed email never fails the request: the person can ask again. */
+async function sendVerification(
+  req: Request,
+  user: { id: string; email: string; displayName: string; role: AccountRole },
+  action: string,
+) {
+  try {
+    const delivery = await issueChallenge(user, "EMAIL_VERIFICATION");
+    await auditAccount({ userId: user.id, role: user.role, action, result: "SUCCESS" });
+    return {
+      emailSent: true,
+      ...(delivery.previewUrl && isOwnComputer(req) ? { previewUrl: delivery.previewUrl } : {}),
+    };
+  } catch (error) {
+    console.error("Verification email failed", error);
+    await auditAccount({ userId: user.id, role: user.role, action, result: "FAILED" });
+    return { emailSent: false };
+  }
+}
+
+/** Sign-up: confirm the email address, then an administrator approves the account and its role. */
 apiRouter.post("/auth/register", async (req, res) => {
-  return res.status(403).json({
-    error: {
-      code: "PUBLIC_REGISTRATION_DISABLED",
-      message: "Accounts are created by an administrator.",
-    },
-  });
-  /* legacy body intentionally unreachable while clients migrate */
-  if (env.DATA_MODE !== "live")
-    return res.status(409).json({
-      error: { code: "LIVE_ONLY", message: "Real registration is available in LIVE mode" },
-    });
+  if (!env.MYSQL_ACCOUNTS) return res.status(409).json(accountsNeedDatabase);
   const input = z
     .object({
-      name: z.string().trim().min(2).max(120),
-      email: z
-        .string()
-        .email()
-        .transform((value) => value.toLowerCase()),
+      name: z.string().trim().min(2, "Enter your full name.").max(120),
+      email: emailAddress,
       password: strongPassword,
       requestedRole: z.enum(["observer", "operator", "commander"]),
     })
     .parse(req.body);
   if (await repositories.auth.findUserByEmail(input.email))
-    return res.status(409).json({
-      error: { code: "ACCOUNT_EXISTS", message: "An account already exists for this email" },
+    return res.status(409).json(accountExists);
+  let user;
+  try {
+    user = await repositories.auth.createUser({
+      id: randomUUID(),
+      email: input.email,
+      displayName: input.name,
+      passwordHash: await hash(input.password, 12),
+      requestedRole: input.requestedRole,
     });
-  const user = await repositories.auth.createUser({
-    id: randomUUID(),
-    email: input.email,
-    displayName: input.name,
-    passwordHash: await hash(input.password, 12),
-    createdBy: "",
-  });
-  const delivery = await issueChallenge(user, "EMAIL_VERIFICATION");
-  await repositories.auth.audit({
+  } catch (error) {
+    // Two sign-ups at the same moment: the database lets only one through.
+    if (isDuplicateEntry(error)) return res.status(409).json(accountExists);
+    throw error;
+  }
+  const delivery = await sendVerification(req, user, "USER_REGISTERED");
+  (req.app.get("io") as Server | undefined)?.to("admin").emit("USER_CREATED", {
     userId: user.id,
-    role: user.role,
-    action: "USER_REGISTERED",
-    result: delivery.delivered ? "SUCCESS" : "FAILED",
-    metadata: { requestedRole: input.requestedRole },
+    status: user.status,
   });
-  (req.app.get("io") as Server | undefined)?.to("admin").emit("admin:user", {
-    type: "USER_REGISTERED",
-    userId: user.id,
-  });
-  return res.status(201).json({
-    data: {
-      userId: user.id,
-      email: user.email,
-      status: "PENDING_VERIFICATION",
-      emailSent: delivery.delivered,
-    },
-    ...(!delivery.delivered
-      ? {
-          error: {
-            code: "EMAIL_NOT_CONFIGURED",
-            message: "Account created, but email delivery is not configured",
-          },
-        }
-      : {}),
-  });
+  return res.status(201).json({ data: { email: user.email, ...delivery } });
 });
 
 apiRouter.post("/auth/register/resend", async (req, res) => {
-  const { email } = z.object({ email: z.string().email() }).parse(req.body);
-  if (env.DATA_MODE === "live") {
-    const user = await repositories.auth.findUserByEmail(email.toLowerCase());
-    if (user?.status === "PENDING_EMAIL_VERIFICATION") {
-      try {
-        await issueChallenge(user, "EMAIL_VERIFICATION");
-        await repositories.auth.audit({
-          userId: user.id,
-          role: user.role,
-          action: "OTP_RESENT",
-          result: "SUCCESS",
-        });
-      } catch (error) {
-        await repositories.auth.audit({
-          userId: user.id,
-          role: user.role,
-          action: "OTP_SEND_FAILED",
-          result: "FAILED",
-        });
-        throw error;
-      }
-    }
-  }
-  res.status(202).json({ data: { message: "If verification is pending, a new code was sent." } });
-});
-
-apiRouter.post("/auth/register/verify", async (req, res) => {
-  const input = z
-    .object({ email: z.string().email(), code: z.string().regex(/^\d{6}$/) })
-    .parse(req.body);
-  if (env.DATA_MODE !== "live")
-    return res.status(409).json({
-      error: { code: "LIVE_ONLY", message: "Registration verification uses live accounts" },
-    });
-  const user = await repositories.auth.findUserByEmail(input.email.toLowerCase());
-  if (user?.emailVerifiedAt)
-    return res
-      .status(409)
-      .json({ error: { code: "ALREADY_VERIFIED", message: "Email is already verified." } });
-  if (!user)
-    return res.status(400).json({
-      error: { code: "INVALID_CODE", message: "Invalid verification code." },
-    });
-  const verification = await verifyEmailChallenge(user.id, input.code);
-  if (verification !== "VERIFIED") {
-    if (user)
-      await repositories.auth.audit({
-        userId: user.id,
-        role: user.role,
-        action: verification === "EXPIRED" ? "OTP_EXPIRED" : "OTP_VERIFICATION_FAILED",
-        result: "DENIED",
-      });
-    return res.status(verification === "LOCKED" ? 429 : 400).json({
-      error: {
-        code:
-          verification === "EXPIRED"
-            ? "OTP_EXPIRED"
-            : verification === "LOCKED"
-              ? "OTP_LOCKED"
-              : "INVALID_CODE",
-        message:
-          verification === "EXPIRED"
-            ? "This verification code has expired. Please request a new code."
-            : verification === "LOCKED"
-              ? "Too many verification attempts. Please request a new verification code."
-              : "Invalid verification code.",
-      },
-    });
-  }
-  await repositories.auth.audit({
-    userId: user.id,
-    role: user.role,
-    action: "EMAIL_VERIFIED",
-    result: "SUCCESS",
-  });
-  const verifiedUser = await repositories.auth.findUserById(user.id);
-  (req.app.get("io") as Server | undefined)?.to("admin").emit("USER_EMAIL_VERIFIED", {
-    userId: user.id,
-    email: user.email,
-    name: user.displayName,
-    status: "EMAIL_VERIFIED",
-    emailVerifiedAt: verifiedUser?.emailVerifiedAt?.toISOString(),
-  });
-  res.json({
+  if (!env.MYSQL_ACCOUNTS) return res.status(409).json(accountsNeedDatabase);
+  const { email } = z.object({ email: emailAddress }).parse(req.body);
+  const user = await repositories.auth.findUserByEmail(email);
+  const delivery =
+    user?.status === "PENDING_EMAIL_VERIFICATION"
+      ? await sendVerification(req, user, "VERIFICATION_EMAIL_RESENT")
+      : undefined;
+  // The same answer whether or not the account exists; the preview is for local development.
+  res.status(202).json({
     data: {
-      status: "EMAIL_VERIFIED",
-      message: "Email verified. An administrator must approve access.",
+      message: "If this email is waiting to be confirmed, a new link is on its way.",
+      ...(delivery?.previewUrl ? { previewUrl: delivery.previewUrl } : {}),
     },
   });
 });
 
 apiRouter.post("/auth/email/verify-link", async (req, res) => {
-  if (env.DATA_MODE !== "live")
-    return res
-      .status(409)
-      .json({ error: { code: "LIVE_ONLY", message: "Email verification uses live accounts" } });
+  if (!env.MYSQL_ACCOUNTS) return res.status(409).json(accountsNeedDatabase);
   const input = z
     .object({
       userId: z.string().uuid(),
@@ -348,49 +337,64 @@ apiRouter.post("/auth/email/verify-link", async (req, res) => {
   res.json({
     data: {
       status: "EMAIL_VERIFIED",
-      message: "Your email has been verified. An administrator can now assign your role.",
+      message: "Your email is confirmed. An administrator will approve your account next.",
     },
   });
 });
 
 apiRouter.post("/auth/password/forgot", async (req, res) => {
-  const { email } = z.object({ email: z.string().email() }).parse(req.body);
-  if (env.DATA_MODE === "live") {
-    const user = await repositories.auth.findUserByEmail(email.toLowerCase());
-    if (user?.status === "ACTIVE") {
+  if (!env.MYSQL_ACCOUNTS) return res.status(409).json(accountsNeedDatabase);
+  const { email } = z.object({ email: emailAddress }).parse(req.body);
+  const user = await repositories.auth.findUserByEmail(email);
+  let previewCode: string | undefined;
+  if (user?.status === "ACTIVE") {
+    // Any failure is recorded but not reported, or the answer would reveal that the account exists.
+    try {
       const delivery = await issueChallenge(user, "PASSWORD_RESET");
-      await repositories.auth.audit({
+      if (isOwnComputer(req)) previewCode = delivery.previewCode;
+      await auditAccount({
         userId: user.id,
         role: user.role,
         action: "PASSWORD_RESET_REQUESTED",
-        result: delivery.delivered ? "SUCCESS" : "FAILED",
+        result: "SUCCESS",
+      });
+    } catch (error) {
+      console.error("Password reset email failed", error);
+      await auditAccount({
+        userId: user.id,
+        role: user.role,
+        action: "PASSWORD_RESET_REQUESTED",
+        result: "FAILED",
       });
     }
   }
-  res
-    .status(202)
-    .json({ data: { message: "If the account exists, reset instructions were sent." } });
+  res.status(202).json({
+    data: {
+      message: "If the account exists, a reset code was sent.",
+      ...(previewCode ? { previewCode } : {}),
+    },
+  });
 });
 
 apiRouter.post("/auth/password/reset", async (req, res) => {
+  if (!env.MYSQL_ACCOUNTS) return res.status(409).json(accountsNeedDatabase);
   const input = z
     .object({
-      email: z.string().email(),
-      code: z.string().regex(/^\d{6}$/),
+      email: emailAddress,
+      code: z.string().regex(/^\d{6}$/, "Enter the six-digit code."),
       password: strongPassword,
     })
     .parse(req.body);
-  if (env.DATA_MODE !== "live")
-    return res
-      .status(409)
-      .json({ error: { code: "LIVE_ONLY", message: "Password recovery uses live accounts" } });
-  const user = await repositories.auth.findUserByEmail(input.email.toLowerCase());
-  if (!user || (await consumeChallenge(user.id, "PASSWORD_RESET", input.code)) !== "VERIFIED")
-    return res
-      .status(400)
-      .json({ error: { code: "INVALID_CODE", message: "Code is invalid or expired" } });
+  const user = await repositories.auth.findUserByEmail(input.email);
+  if (
+    user?.status !== "ACTIVE" ||
+    (await consumeChallenge(user.id, "PASSWORD_RESET", input.code)) !== "VERIFIED"
+  )
+    return res.status(400).json({
+      error: { code: "INVALID_CODE", message: "This code is wrong or has expired." },
+    });
   await repositories.auth.updatePassword(user.id, await hash(input.password, 12));
-  await repositories.auth.audit({
+  await auditAccount({
     userId: user.id,
     role: user.role,
     action: "PASSWORD_RESET",
@@ -431,44 +435,20 @@ apiRouter.post("/device/telemetry", async (req, res) => {
 });
 
 apiRouter.use(authenticate);
-apiRouter.post("/auth/email/request", async (req, res) => {
-  if (env.DATA_MODE !== "live")
-    return res
-      .status(409)
-      .json({ error: { code: "LIVE_ONLY", message: "Email verification uses live accounts" } });
-  const user = await repositories.auth.findUserById(req.actor!.id);
-  if (!user)
-    return res.status(404).json({ error: { code: "USER_NOT_FOUND", message: "User not found" } });
-  const delivery = await issueChallenge(user, "EMAIL_VERIFICATION");
-  res.status(delivery.delivered ? 202 : 503).json({
-    data: { delivered: delivery.delivered },
-    ...(!delivery.delivered
-      ? { error: { code: "EMAIL_NOT_CONFIGURED", message: "Email delivery is not configured" } }
-      : {}),
-  });
-});
-apiRouter.post("/auth/email/verify", async (req, res) => {
-  const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
-  if ((await consumeChallenge(req.actor!.id, "EMAIL_VERIFICATION", code)) !== "VERIFIED")
-    return res
-      .status(400)
-      .json({ error: { code: "INVALID_CODE", message: "Code is invalid or expired" } });
-  await repositories.auth.markEmailVerified(req.actor!.id);
-  res.status(204).end();
-});
 apiRouter.post("/auth/password/change", async (req, res) => {
-  if (env.DATA_MODE !== "live")
-    return res
-      .status(409)
-      .json({ error: { code: "LIVE_ONLY", message: "Password changes use live accounts" } });
+  if (!env.MYSQL_ACCOUNTS) return res.status(409).json(accountsNeedDatabase);
   const input = z
-    .object({ currentPassword: z.string().min(12).max(128), newPassword: strongPassword })
+    .object({ currentPassword: z.string().min(1).max(128), newPassword: strongPassword })
     .parse(req.body);
   const user = await repositories.auth.findUserById(req.actor!.id);
   if (!user || !(await compare(input.currentPassword, user.passwordHash)))
     return res
       .status(401)
       .json({ error: { code: "INVALID_CREDENTIALS", message: "Current password is incorrect" } });
+  if (input.newPassword === input.currentPassword)
+    return res.status(400).json({
+      error: { code: "PASSWORD_UNCHANGED", message: "Choose a password you have not used here." },
+    });
   await repositories.auth.updatePassword(user.id, await hash(input.newPassword, 12));
   await repositories.auth.audit({
     userId: user.id,
@@ -480,23 +460,12 @@ apiRouter.post("/auth/password/change", async (req, res) => {
 });
 apiRouter.post("/auth/logout", async (req, res) => {
   await revokeAccessToken(req.actor!);
-  if (env.DATA_MODE === "live")
-    await repositories.auth.audit({
-      userId: req.actor!.id,
-      role: req.actor!.role,
-      action: "LOGOUT",
-      result: "SUCCESS",
-    });
-  else
-    demoStore.auditEvents.unshift({
-      id: randomUUID(),
-      userId: req.actor!.id,
-      role: req.actor!.role,
-      action: "LOGOUT",
-      result: "SUCCESS",
-      occurredAt: new Date().toISOString(),
-      demo: true,
-    });
+  await auditAccount({
+    userId: req.actor!.id,
+    role: req.actor!.role,
+    action: "LOGOUT",
+    result: "SUCCESS",
+  });
   res.status(204).end();
 });
 apiRouter.get("/me", (req, res) =>
@@ -797,13 +766,8 @@ apiRouter.post("/missions/:id/assign", requireRole("commander"), async (req, res
     );
   else {
     data = requireDemoEditableMission(String(req.params.id));
-    const assignee = demoStore.users.find(
-      (user) =>
-        user.id === operatorId &&
-        user.status === "ACTIVE" &&
-        ["operator", "commander"].includes(user.role),
-    );
-    if (!assignee)
+    const assignee = await findAccount(operatorId);
+    if (assignee?.status !== "ACTIVE" || !["operator", "commander"].includes(assignee.role))
       throw Object.assign(new Error("Invalid mission assignee"), {
         status: 409,
         code: "INVALID_MISSION_ASSIGNEE",
@@ -990,7 +954,7 @@ const transitionAlert = async (
           status: 403,
           code: "FORBIDDEN",
         });
-      const assignee = demoStore.users.find((user) => user.id === options.assignedTo);
+      const assignee = await findAccount(options.assignedTo ?? "");
       if (
         !assignee ||
         assignee.status !== "ACTIVE" ||
@@ -1018,7 +982,7 @@ const transitionAlert = async (
       Object.assign(stored, {
         assignedTo: options.assignedTo,
         assignedAt: now,
-        assignedToName: demoStore.users.find((user) => user.id === options.assignedTo)?.displayName,
+        assignedToName: (await findAccount(options.assignedTo ?? ""))?.displayName,
       });
     if (requestedStatus === "IN_PROGRESS")
       Object.assign(stored, { startedBy: req.actor!.id, startedAt: now });
@@ -1839,31 +1803,22 @@ apiRouter.get("/missions/:id/report.csv", async (req, res) => {
   res.type("text/csv").attachment(`${req.params.id}-report.csv`).send(rows.join("\n"));
 });
 apiRouter.get("/admin/users", requireRole("admin"), async (_req, res) => {
-  const users =
-    env.DATA_MODE === "live"
-      ? await repositories.auth.listUsers()
-      : demoStore.users.map(({ passwordHash: _passwordHash, ...user }) => user);
+  const users = env.MYSQL_ACCOUNTS
+    ? await repositories.auth.listUsers()
+    : demoStore.users.map(({ passwordHash: _passwordHash, ...user }) => user);
   res.json({ data: users });
 });
 apiRouter.post("/admin/users", requireRole("admin"), async (req, res) => {
-  if (env.DATA_MODE !== "live")
-    return res
-      .status(409)
-      .json({ error: { code: "LIVE_ONLY", message: "Real users require LIVE mode" } });
+  if (!env.MYSQL_ACCOUNTS) return res.status(409).json(accountsNeedDatabase);
   const input = z
     .object({
       name: z.string().trim().min(2).max(120),
-      email: z
-        .string()
-        .email()
-        .transform((value) => value.toLowerCase()),
+      email: emailAddress,
       password: strongPassword,
     })
     .parse(req.body);
   if (await repositories.auth.findUserByEmail(input.email))
-    return res.status(409).json({
-      error: { code: "ACCOUNT_EXISTS", message: "An account already exists for this email" },
-    });
+    return res.status(409).json(accountExists);
   const user = await repositories.auth.createUser({
     id: randomUUID(),
     email: input.email,
@@ -1946,7 +1901,7 @@ apiRouter.delete("/admin/users/:id", requireRole("admin"), async (req, res) => {
       },
     });
 
-  if (env.DATA_MODE === "live") {
+  if (env.MYSQL_ACCOUNTS) {
     const deleted = await repositories.auth.deleteSuspendedUser(userId, req.actor!.id);
     (req.app.get("io") as Server | undefined)?.to("admin").emit("USER_DELETED", deleted);
     return res.json({ data: deleted });
@@ -1987,10 +1942,7 @@ apiRouter.delete("/admin/users/:id", requireRole("admin"), async (req, res) => {
   return res.json({ data: deleted });
 });
 apiRouter.post("/admin/users/:id/resend-verification", requireRole("admin"), async (req, res) => {
-  if (env.DATA_MODE !== "live")
-    return res
-      .status(409)
-      .json({ error: { code: "LIVE_ONLY", message: "Real email requires LIVE mode" } });
+  if (!env.MYSQL_ACCOUNTS) return res.status(409).json(accountsNeedDatabase);
   const user = await repositories.auth.findUserById(String(req.params.id));
   if (!user)
     return res.status(404).json({ error: { code: "USER_NOT_FOUND", message: "User not found" } });
@@ -2035,8 +1987,12 @@ apiRouter.post("/admin/users/:id/resend-verification", requireRole("admin"), asy
   }
 });
 apiRouter.get("/admin/audit-events", requireRole("admin"), async (_req, res) => {
-  if (env.DATA_MODE !== "live") return res.json({ data: demoStore.auditEvents.slice(0, 200) });
-  res.json({ data: await repositories.auth.listAuditEvents(200) });
+  // Demo mode keeps the rescue audit in memory even when the accounts are in MySQL.
+  const scenario = env.DATA_MODE === "live" ? [] : demoStore.auditEvents;
+  const stored = env.MYSQL_ACCOUNTS ? await repositories.auth.listAuditEvents(200) : [];
+  const time = (event: Record<string, unknown>) =>
+    new Date(event["occurredAt"] as string | Date).getTime();
+  res.json({ data: [...scenario, ...stored].sort((a, b) => time(b) - time(a)).slice(0, 200) });
 });
 apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
   const input = z
@@ -2046,7 +2002,11 @@ apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
       missionId: z.string().min(1).optional(),
     })
     .parse(req.body);
-  if (env.DATA_MODE === "live") {
+  if (req.params.id === req.actor!.id)
+    return res.status(403).json({
+      error: { code: "SELF_CHANGE_NOT_ALLOWED", message: "You cannot change your own access." },
+    });
+  if (env.MYSQL_ACCOUNTS) {
     const target = await repositories.auth.findUserById(String(req.params.id));
     if (!target)
       return res.status(404).json({ error: { code: "USER_NOT_FOUND", message: "User not found" } });
@@ -2062,11 +2022,11 @@ apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
         return res.status(409).json({
           error: {
             code: "ACTIVATION_NOT_ALLOWED",
-            message: "Verified email and unassigned account are required before activation",
+            message: "Only a confirmed or suspended account can be activated",
           },
         });
     } else await repositories.auth.updateUser(String(req.params.id), input.role, input.status);
-    if (input.status === "ACTIVE" && input.missionId)
+    if (env.DATA_MODE === "live" && input.status === "ACTIVE" && input.missionId)
       await repositories.missions.addMember(input.missionId, String(req.params.id));
   } else {
     const user = demoStore.users.find((item) => item.id === req.params.id);
@@ -2074,7 +2034,7 @@ apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
       return res.status(404).json({ error: { code: "USER_NOT_FOUND", message: "User not found" } });
     Object.assign(user, input);
   }
-  if (env.DATA_MODE === "live")
+  if (env.MYSQL_ACCOUNTS)
     await repositories.auth.audit({
       userId: req.actor!.id,
       role: req.actor!.role,
@@ -2082,6 +2042,11 @@ apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
       result: "SUCCESS",
       metadata: { targetUserId: req.params.id, ...input },
     });
+  if (input.status !== "ACTIVE") {
+    const io = req.app.get("io") as Server | undefined;
+    for (const socket of (await io?.fetchSockets?.()) ?? [])
+      if (socket.data.actor?.id === req.params.id) socket.disconnect(true);
+  }
   const adminRoom = (req.app.get("io") as Server | undefined)?.to("admin");
   if (input.status === "ACTIVE") {
     adminRoom?.emit("USER_ROLE_ASSIGNED", { userId: req.params.id, role: input.role });

@@ -8,6 +8,13 @@ import { databaseHealth } from "./db/mysql";
 import { errorHandler, notFound } from "./middleware/errors";
 import { apiRouter } from "./routes/api";
 
+const tooMany = {
+  error: {
+    code: "TOO_MANY_ATTEMPTS",
+    message: "Too many attempts. Wait 15 minutes, then try again.",
+  },
+};
+
 /** Browsers also send Origin on a page's own POSTs; those are never cross-site. */
 function isSameHost(origin: string, host: string | undefined) {
   return URL.canParse(origin) && new URL(origin).host === host;
@@ -70,20 +77,32 @@ export function createApp({ site }: { site?: RequestHandler | undefined } = {}) 
   );
   app.use(
     "/api/auth/login",
-    rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false }),
+    rateLimit({
+      windowMs: 15 * 60_000,
+      limit: 10,
+      // Only failed attempts count, so people sharing a network do not lock each other out.
+      skipSuccessfulRequests: true,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: tooMany,
+    }),
   );
-  app.use(
-    [
-      "/api/auth/register",
-      "/api/auth/register/resend",
-      "/api/auth/register/verify",
-      "/api/auth/email/verify-link",
-      "/api/auth/password/forgot",
-      "/api/auth/password/reset",
-      "/api/auth/email/request",
-    ],
-    rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false }),
-  );
+  // Requests that send an email, and requests that guess a link or code, are counted separately:
+  // signing up must not use up the attempts needed to finish signing up.
+  for (const paths of [
+    ["/api/auth/register", "/api/auth/register/resend", "/api/auth/password/forgot"],
+    ["/api/auth/email/verify-link", "/api/auth/password/reset"],
+  ])
+    app.use(
+      paths,
+      rateLimit({
+        windowMs: 15 * 60_000,
+        limit: 10,
+        standardHeaders: true,
+        legacyHeaders: false,
+        message: tooMany,
+      }),
+    );
   app.use(
     "/api",
     rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: true, legacyHeaders: false }),

@@ -94,7 +94,7 @@ Without a key or without internet the map uses the bundled street map, with the 
 | ---- | ------------------ | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | 0:15 | Map & missions     | Let the scout fly for a few seconds; switch 2D/3D once                   | "The scout flies its search route; the blue patch is what its camera covers right now."  |
 | 0:25 | Dashboard          | Point at the map, the two drones and the scout camera                    | "One screen: where the drones are, who needs help and what the scout sees."              |
-| 0:35 | AI detection       | Press **Scan for people**, then **Pause to review** when people show     | "Real YOLOv10 inference on real flood footage, in the browser, offline."                 |
+| 0:35 | AI detection       | Press **Scan for people**, then **Pause to review** when people show     | "Real YOLOv10 inference in the browser, offline. This clip is AI-generated."             |
 | 0:55 | AI detection       | Read the needs card, then confirm each person (write a reason if asked)  | "The AI suggests what each person needs; a human confirms every one."                    |
 | 1:10 | Rescue board       | Open the person's card under **Needs response**; acknowledge, assign     | "Each confirmed person becomes a tracked rescue, with their photo."                      |
 | 1:35 | Rescue board       | Create the supply mission (the AI's suggested kit is preselected)        | "The server checks weight against the drone's 10 kg capacity."                           |
@@ -118,7 +118,9 @@ Without a key or without internet the map uses the bundled street map, with the 
 
 ## Before the competition
 
-- The flood clip is Indian Air Force footage under the Government Open Data License (India);
-  its credit shows on screen while it plays (details in `public/samples/CREDITS.md`). Keep it.
-- In murky footage the AI often scores people below 90%. Confirming or authorizing them then
+- The main demo video is AI-generated, and the page says so while it plays. Say it yourself before a
+  judge asks. To show real footage, open **AI detection → Change source → Real rescue video**: it is
+  Indian Air Force footage under the Government Open Data License (India). Keep both credits on
+  screen (details in `public/samples/CREDITS.md`).
+- The AI often scores distant or partly hidden people below 90%. Confirming or authorizing them then
   needs a short written reason; that is deliberate, and a good point to make to judges.

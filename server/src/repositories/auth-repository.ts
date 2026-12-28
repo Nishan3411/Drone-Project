@@ -60,12 +60,23 @@ export class MySqlAuthRepository {
     email: string;
     displayName: string;
     passwordHash: string;
+    /** The administrator who made the account; absent when the person signed up themselves. */
     createdBy?: string;
+    requestedRole?: "observer" | "operator" | "commander";
   }) {
     await this.pool.execute(
-      `INSERT INTO users (id,email,password_hash,display_name,role,status,must_change_password,created_by)
-       VALUES (?,?,?,?,'unassigned','PENDING_EMAIL_VERIFICATION',TRUE,?)`,
-      [record.id, record.email, record.passwordHash, record.displayName, record.createdBy ?? null],
+      `INSERT INTO users (id,email,password_hash,display_name,role,status,must_change_password,created_by,requested_role)
+       VALUES (?,?,?,?,'unassigned','PENDING_EMAIL_VERIFICATION',?,?,?)`,
+      [
+        record.id,
+        record.email,
+        record.passwordHash,
+        record.displayName,
+        // Only a password someone else chose has to be replaced.
+        record.createdBy !== undefined,
+        record.createdBy ?? null,
+        record.requestedRole ?? null,
+      ],
     );
     const user = await this.findUserById(record.id);
     if (!user) throw new Error("USER_CREATE_FAILED");
@@ -195,13 +206,6 @@ export class MySqlAuthRepository {
     return Number(rows[0]?.count ?? 0);
   }
 
-  async markEmailVerified(userId: string) {
-    await this.pool.execute(
-      "UPDATE users SET email_verified_at=NOW(3),status='EMAIL_VERIFIED' WHERE id=? AND status='PENDING_EMAIL_VERIFICATION'",
-      [userId],
-    );
-  }
-
   async updatePassword(userId: string, passwordHash: string) {
     const connection = await this.pool.getConnection();
     try {
@@ -234,7 +238,8 @@ export class MySqlAuthRepository {
 
   async sessionIsActive(id: string, userId: string) {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      "SELECT 1 FROM auth_sessions WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>NOW(3) LIMIT 1",
+      `SELECT 1 FROM auth_sessions s JOIN users u ON u.id=s.user_id
+       WHERE s.id=? AND s.user_id=? AND s.revoked_at IS NULL AND s.expires_at>NOW(3) AND u.status='ACTIVE' LIMIT 1`,
       [id, userId],
     );
     return rows.length === 1;
@@ -274,7 +279,7 @@ export class MySqlAuthRepository {
 
   async listUsers() {
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      "SELECT id,email,display_name AS displayName,role,status,created_at AS createdAt,updated_at AS updatedAt,last_login_at AS lastLoginAt,email_verified_at AS emailVerifiedAt FROM users ORDER BY created_at DESC",
+      "SELECT id,email,display_name AS displayName,role,status,created_at AS createdAt,updated_at AS updatedAt,last_login_at AS lastLoginAt,email_verified_at AS emailVerifiedAt,requested_role AS requestedRole FROM users ORDER BY created_at DESC",
     );
     return rows;
   }
@@ -301,6 +306,12 @@ export class MySqlAuthRepository {
       | "LOCKED",
   ) {
     await this.pool.execute("UPDATE users SET role=?,status=? WHERE id=?", [role, status, id]);
+    // Signing out now means a later reactivation cannot revive an old session.
+    if (status !== "ACTIVE")
+      await this.pool.execute(
+        "UPDATE auth_sessions SET revoked_at=NOW(3) WHERE user_id=? AND revoked_at IS NULL",
+        [id],
+      );
   }
 
   async deleteSuspendedUser(userId: string, deletedBy: string) {
@@ -391,7 +402,7 @@ export class MySqlAuthRepository {
 
   async activateWithRole(id: string, role: "observer" | "operator" | "commander") {
     const [result] = await this.pool.execute<import("mysql2/promise").ResultSetHeader>(
-      "UPDATE users SET role=?,status='ACTIVE' WHERE id=? AND email_verified_at IS NOT NULL AND status='EMAIL_VERIFIED'",
+      "UPDATE users SET role=?,status='ACTIVE' WHERE id=? AND email_verified_at IS NOT NULL AND status IN ('EMAIL_VERIFIED','SUSPENDED','DISABLED')",
       [role, id],
     );
     return result.affectedRows === 1;

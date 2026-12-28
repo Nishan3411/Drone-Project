@@ -53,7 +53,7 @@ const STEPS: { title: string; caption: (facts: StepFacts) => string }[] = [
   {
     title: "Human-in-the-loop authorization",
     caption: () =>
-      "Murky flood video keeps AI confidence below 90%, so the commander must write why each delivery is justified. The server enforces it and logs it.",
+      "The commander approves every delivery. When AI confidence is below 90%, they must also write why it is justified. The server enforces it and logs it.",
   },
   {
     title: "Scout hands off to the courier",
@@ -258,7 +258,7 @@ export function PresenterProvider({ children }: { children: ReactNode }) {
           await missionRef.current.authorizeRescueDelivery(
             target.id,
             latest.confidence < 90
-              ? `${target.id} is visibly stranded in flood water on the drone video; confidence is low only because the footage is murky and partly hidden.`
+              ? `${target.id} is visibly stranded in flood water on the drone video; confidence is lower only because the view is distant and partly blocked.`
               : undefined,
           );
           await wait(1200);

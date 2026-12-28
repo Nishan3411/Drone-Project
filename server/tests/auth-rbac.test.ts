@@ -110,12 +110,36 @@ describe("authentication and RBAC", () => {
     expect(admin.status).toBe(400);
   });
 
-  it("keeps recovery responses generic and live email verification protected", async () => {
+  it("does not pretend to send recovery emails for in-memory demo accounts", async () => {
     const forgot = await supertest(app)
       .post("/api/auth/password/forgot")
       .send({ email: "unknown@aegis.local" });
-    expect(forgot.status).toBe(202);
-    expect(forgot.body.data.message).not.toContain("unknown");
-    await supertest(app).post("/api/auth/email/request").expect(401);
+    expect(forgot.status).toBe(409);
+    expect(forgot.body.error.code).toBe("ACCOUNTS_NEED_DATABASE");
+    const options = await supertest(app).get("/api/auth/options").expect(200);
+    expect(options.body.data).toEqual({ signUp: false, demo: true });
+  });
+
+  it("explains a suspended account only to someone who knows its password", async () => {
+    const admin = (await login("admin@aegis.local")).body.data.token as string;
+    const observer = (await login("observer@aegis.local")).body.data.token as string;
+    const setStatus = (status: string) =>
+      supertest(app)
+        .patch("/api/admin/users/OBS-101")
+        .set("Authorization", `Bearer ${admin}`)
+        .send({ role: "observer", status })
+        .expect(200);
+    await setStatus("SUSPENDED");
+    // The session that was already open ends at once.
+    await supertest(app)
+      .get("/api/missions")
+      .set("Authorization", `Bearer ${observer}`)
+      .expect(401);
+    const right = await login("observer@aegis.local");
+    expect(right.status).toBe(403);
+    expect(right.body.error.code).toBe("ACCOUNT_SUSPENDED");
+    expect((await login("observer@aegis.local", "WrongPassword!2026")).status).toBe(401);
+    await setStatus("ACTIVE");
+    expect((await login("observer@aegis.local")).status).toBe(200);
   });
 });

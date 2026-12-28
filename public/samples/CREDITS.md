@@ -1,5 +1,10 @@
 # Sample media credits
 
+## aeroguard-flood-720p.mp4, aeroguard-flood-poster.webp
+
+AI-generated flood scene supplied by the project team (it carries the Gemini mark). It does not show
+a real event or real people. The default video in demo mode, labelled as AI-generated on screen.
+
 ## flood-rescue.webm
 
 "IAF rescue stranded people from Chitravati river during Andhra Pradesh floods"

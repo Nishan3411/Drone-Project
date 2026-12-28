@@ -4,7 +4,7 @@ import { ArrowRight, Maximize2, VideoOff } from "lucide-react";
 import { useMission } from "@/lib/mission-store";
 import { cn } from "@/lib/utils";
 import type { Detection } from "@/lib/mission-types";
-import { DEMO_CLIP } from "@/lib/demo-footage";
+import { DEMO_CLIP, DEMO_POSTER } from "@/lib/demo-footage";
 
 /** Loops the demo flood footage (muted, no controls). */
 export function DemoFootage({ className }: { className?: string }) {
@@ -27,11 +27,12 @@ export function DemoFootage({ className }: { className?: string }) {
     <video
       ref={videoRef}
       src={DEMO_CLIP.url}
+      poster={DEMO_POSTER}
       autoPlay
       muted
       loop
       playsInline
-      aria-label="Recorded flood footage used as the scout drone's camera"
+      aria-label="Demo flood video used as the scout drone's camera"
       className={cn("absolute inset-0 size-full object-cover", className)}
     />
   );
@@ -54,7 +55,7 @@ function BoundingBox({ d }: { d: Detection }) {
 }
 
 /**
- * The scout drone's camera: the recorded flood video in demo mode, or the live AI boxes when a
+ * The scout drone's camera: the bundled flood video in demo mode, or the live AI boxes when a
  * drone camera is connected. The AI itself runs on the detection page.
  */
 export function ScoutCamera({ className }: { className?: string }) {
@@ -115,7 +116,7 @@ export function LiveDroneFeed({ className }: { className?: string }) {
       <ScoutCamera />
       <div className="flex items-center justify-between gap-2 px-3 py-2">
         <div className="min-w-0 text-xs text-muted-foreground">
-          {demoMode ? "Recorded flood video" : "Live drone camera"}
+          {demoMode ? "Demo flood video" : "Live drone camera"}
           {verifiedRescueTargets.length > 0 &&
             ` · ${verifiedRescueTargets.length} ${verifiedRescueTargets.length === 1 ? "person" : "people"} confirmed`}
         </div>
