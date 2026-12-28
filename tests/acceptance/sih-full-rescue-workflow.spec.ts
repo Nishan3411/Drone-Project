@@ -151,7 +151,7 @@ for (const run of [1, 2, 3]) {
       (response) =>
         response.url().includes(`/api/rescue-detections/${ingested.id}/verify`) && response.ok(),
     );
-    await page.getByRole("button", { name: "Confirmed Person" }).click();
+    await page.getByRole("button", { name: "Confirm person", exact: true }).click();
     const verification = (
       (await (await verifyResponse).json()) as {
         data: {
@@ -299,14 +299,16 @@ for (const run of [1, 2, 3]) {
     expect(resolvedBeforeRestart.status).toBe("RESOLVED");
 
     await expect(
-      page.getByText(/^(Live drone link|Waiting for drone link)$/).first(),
+      page.getByText(/^\s*(Live drone link|Waiting for drone link)\s*$/).first(),
     ).toBeVisible();
     await stopBackend();
     await expect(page.getByText("Waiting for drone link", { exact: true }).first()).toBeVisible({
       timeout: 15_000,
     });
     await startBackend();
-    await expect(page.getByText(/^(Live drone link|Waiting for drone link)$/).first()).toBeVisible({
+    await expect(
+      page.getByText(/^\s*(Live drone link|Waiting for drone link)\s*$/).first(),
+    ).toBeVisible({
       timeout: 20_000,
     });
 

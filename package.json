@@ -1,11 +1,12 @@
 {
-  "name": "tanstack_start_ts",
+  "name": "aeroguard",
   "private": true,
   "sideEffects": false,
   "type": "module",
   "scripts": {
     "dev": "vite dev",
     "build": "NODE_ENV=production vite build",
+    "start": "NODE_ENV=production tsx server/src/server.ts",
     "build:dev": "vite build --mode development",
     "typecheck": "tsc --noEmit",
     "typecheck:server": "tsc -p server/tsconfig.json --noEmit",
@@ -18,6 +19,7 @@
     "test:watch": "vitest --config vitest.config.ts",
     "test:e2e": "playwright test",
     "test:acceptance": "playwright test --config playwright.acceptance.config.ts",
+    "test:launch": "playwright test --config playwright.launch.config.ts",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write ."
@@ -62,6 +64,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
     "date-fns": "^4.1.0",
     "dotenv": "^17.4.2",
@@ -89,6 +92,7 @@
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.2.1",
+    "tsx": "^4.23.16",
     "tw-animate-css": "^1.3.4",
     "vaul": "^1.1.2",
     "vite-tsconfig-paths": "^6.0.2",
@@ -97,6 +101,7 @@
   "devDependencies": {
     "@eslint/js": "^9.32.0",
     "@playwright/test": "^1.62.1",
+    "@types/compression": "^1.8.1",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
@@ -115,10 +120,12 @@
     "nitro": "3.0.260603-beta",
     "prettier": "^3.7.3",
     "supertest": "^7.2.2",
-    "tsx": "^4.23.11",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
     "vite": "^8.2.0",
     "vitest": "^4.1.10"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

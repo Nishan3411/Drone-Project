@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
+import { env } from "../config/env";
 import { SupplyWorkflowError } from "../services/supply-workflow";
 
 export function notFound(req: Request, res: Response) {
@@ -30,6 +31,11 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
       .json({ error: { code: typed.code ?? "REQUEST_FAILED", message: typed.message } });
     return;
   }
-  const message = error instanceof Error ? error.message : "Unexpected server error";
+  console.error("Unhandled request error", error);
+  // Raw messages can contain SQL or host names, so visitors of a public site never see them.
+  const message =
+    env.NODE_ENV !== "production" && error instanceof Error
+      ? error.message
+      : "Something went wrong on the server. Please try again.";
   res.status(500).json({ error: { code: "INTERNAL_ERROR", message } });
 }

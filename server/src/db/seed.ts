@@ -22,8 +22,8 @@ for (const user of [
   );
 }
 await db.execute(
-  "INSERT INTO drones (id,name,model,firmware,status) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status)",
-  ["AEGIS-D01", "Aegis One", "SIH Prototype", "AEGIS-FC 4.2.1", "CONNECTED"],
+  "INSERT INTO drones (id,name,device_id,provider,model,firmware,status) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status)",
+  ["AEGIS-D01", "Aegis One", "AEGIS-D01", "demo", "SIH Prototype", "AEGIS-FC 4.2.1", "CONNECTED"],
 );
 await db.execute(
   "INSERT INTO missions (id,drone_id,commander_id,name,type,operation_area,status,started_at) VALUES (?,?,?,?,?,?,?,NOW(3)) ON DUPLICATE KEY UPDATE status=VALUES(status)",
@@ -34,7 +34,7 @@ await db.execute(
     "Medical Delivery Sortie",
     "Emergency Medical Delivery",
     "Ahmedabad Sector 07",
-    "ACTIVE",
+    "IN_PROGRESS",
   ],
 );
 for (const userId of ["OBS-101", "OPS-114", "CMD-201", "ADM-001"]) {

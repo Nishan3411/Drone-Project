@@ -107,7 +107,7 @@ function ResponderPage() {
   const reached = !!target && onScene === target.id;
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-md flex-col gap-3 bg-background p-4 pb-8">
+    <main className="mx-auto flex min-h-screen max-w-md flex-col gap-3 bg-background p-4 pb-8">
       <header className="flex items-center gap-3">
         <Link
           to="/dashboard"
@@ -118,7 +118,7 @@ function ResponderPage() {
         </Link>
         <img src="/brand/aeroguard-icon.png" alt="" className="size-8" />
         <div className="min-w-0 flex-1">
-          <div className="font-display text-lg font-bold leading-tight">Field responder</div>
+          <h1 className="font-display text-lg font-bold leading-tight">Field responder</h1>
           <div className="truncate text-xs text-muted-foreground">
             {user?.displayName ?? "Responder"} · AeroGuard
           </div>
@@ -198,7 +198,7 @@ function ResponderPage() {
         </p>
       )}
       {geoError && <p className="text-center text-xs text-warning">{geoError}</p>}
-    </div>
+    </main>
   );
 }
 

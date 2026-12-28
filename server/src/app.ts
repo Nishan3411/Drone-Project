@@ -1,5 +1,5 @@
 import cors from "cors";
-import express from "express";
+import express, { type Request, type RequestHandler } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import pinoHttp from "pino-http";
@@ -8,22 +8,55 @@ import { databaseHealth } from "./db/mysql";
 import { errorHandler, notFound } from "./middleware/errors";
 import { apiRouter } from "./routes/api";
 
-export function createApp() {
+/** Browsers also send Origin on a page's own POSTs; those are never cross-site. */
+function isSameHost(origin: string, host: string | undefined) {
+  return URL.canParse(origin) && new URL(origin).host === host;
+}
+
+export function createApp({ site }: { site?: RequestHandler | undefined } = {}) {
   const app = express();
   const allowedOrigins = new Set([
     env.CLIENT_URL,
     ...(process.env["VERCEL_URL"] ? [`https://${process.env["VERCEL_URL"]}`] : []),
-    ...(env.NODE_ENV === "development" ? ["http://localhost:8080", "http://127.0.0.1:8080"] : []),
+    ...(env.NODE_ENV === "development" ? ["http://localhost:5173", "http://127.0.0.1:5173"] : []),
   ]);
   app.disable("x-powered-by");
-  app.use(helmet({ crossOriginResourcePolicy: false }));
+  // Behind a hosting provider's proxy every request comes from the proxy's address; without this
+  // all visitors would share one rate limit.
+  app.set("trust proxy", env.TRUST_PROXY);
   app.use(
-    cors({
-      origin(origin, callback) {
-        if (!origin || allowedOrigins.has(origin)) callback(null, true);
-        else callback(new Error("Origin is not allowed"));
+    helmet({
+      crossOriginResourcePolicy: false,
+      strictTransportSecurity: { includeSubDomains: false },
+      // Map providers check which site a restricted key is used from.
+      referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'self'"],
+          baseUri: ["'self'"],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'self'"],
+          formAction: ["'self'"],
+          // The page boots from inline scripts; the AI model runs as WebAssembly.
+          scriptSrc: ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", "blob:"],
+          workerSrc: ["'self'", "blob:"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          fontSrc: ["'self'", "data:"],
+          mediaSrc: ["'self'", "blob:", "data:"],
+          // Map tiles can come from any https provider the site is configured with.
+          imgSrc: ["'self'", "https:", "blob:", "data:"],
+          connectSrc: ["'self'", "https:", "ws:", "wss:", "blob:", "data:"],
+        },
       },
-      credentials: true,
+    }),
+  );
+  app.use(
+    cors<Request>((req, callback) => {
+      const origin = req.headers.origin;
+      if (!origin || allowedOrigins.has(origin) || isSameHost(origin, req.headers.host))
+        callback(null, { origin: true, credentials: true });
+      else callback(Object.assign(new Error("Origin is not allowed"), { status: 403 }));
     }),
   );
   app.use(express.json({ limit: "1mb" }));
@@ -74,6 +107,10 @@ export function createApp() {
     });
   });
   app.use("/api", apiRouter);
+  if (site) {
+    app.use(["/api", "/health"], notFound);
+    app.use(site);
+  }
   app.use(notFound);
   app.use(errorHandler);
   return app;

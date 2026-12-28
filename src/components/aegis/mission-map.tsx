@@ -218,7 +218,9 @@ export function MissionMap({
         center={scout ?? route[0] ?? home}
         onMap={setMap}
         onSatelliteStatus={setSatellite}
-        creditAt={flight ? { top: 56, left: Math.max(12, padding.left) } : undefined}
+        creditAt={
+          flight ? { top: 56, bottom: "auto", left: Math.max(12, padding.left) } : undefined
+        }
       >
         {showZones && <Zones geofence={geofence} noFlyZone={noFlyZone} />}
         {showRoute && <SearchRoute route={route} scout={flown ? scout : null} pills={flight} />}

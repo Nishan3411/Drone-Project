@@ -77,6 +77,7 @@ export const demoStore = {
       displayName: "Rahul Operator",
       role: "operator" as Role,
       status: "ACTIVE" as const,
+      emailVerifiedAt: "2026-08-01T00:00:00.000Z",
     },
     {
       id: "CMD-201",
@@ -85,6 +86,7 @@ export const demoStore = {
       displayName: "Cpt. R. Deshmukh",
       role: "commander" as Role,
       status: "ACTIVE" as const,
+      emailVerifiedAt: "2026-08-01T00:00:00.000Z",
     },
     {
       id: "OBS-101",
@@ -93,6 +95,7 @@ export const demoStore = {
       displayName: "Anita Observer",
       role: "observer" as Role,
       status: "ACTIVE" as const,
+      emailVerifiedAt: "2026-08-01T00:00:00.000Z",
     },
     {
       id: "ADM-001",
@@ -101,6 +104,7 @@ export const demoStore = {
       displayName: "System Administrator",
       role: "admin" as Role,
       status: "ACTIVE" as const,
+      emailVerifiedAt: "2026-08-01T00:00:00.000Z",
     },
   ] as DemoUser[],
   drones: [

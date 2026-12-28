@@ -25,7 +25,7 @@
 
 ## Dependency decision
 
-`@huggingface/transformers@3.8.1` currently pulls a `sharp` version affected by two high-severity 2026 libvips advisories reported by `npm audit`. No compatible patched release was available during this audit. Browser inference uses ONNX Runtime Web rather than the Node `sharp` preprocessing path, which reduces exposure for the deployed browser workflow but does not remove the supply-chain finding. Do not blindly force an incompatible upgrade; track the upstream release, update promptly when available, and keep server-side processing of untrusted images disabled.
+`npm audit` reported no known vulnerabilities on 28 December 2026. Run it again before every deployment, and keep server-side processing of untrusted images disabled: detection runs in the visitor's browser.
 
 ## Known non-blocking warning
 

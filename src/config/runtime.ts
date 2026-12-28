@@ -7,9 +7,22 @@ function readPublicEnv(name: string): string | undefined {
 
 const browserOrigin = typeof window === "undefined" ? "" : window.location.origin;
 
+const isLoopback = (url: string) =>
+  /^(https?|wss?):\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(url);
+
+/**
+ * A server address for this page. "localhost" means the visitor's own device, so a built site
+ * (which serves its own API) ignores such an address, as does a page opened from another device.
+ */
+function serverUrl(name: string): string | undefined {
+  const url = readPublicEnv(name);
+  if (!url || !isLoopback(url)) return url;
+  return import.meta.env.PROD || (browserOrigin && !isLoopback(browserOrigin)) ? undefined : url;
+}
+
 export const runtimeConfig = {
-  apiBaseUrl: readPublicEnv("VITE_API_BASE_URL") ?? `${browserOrigin}/api`,
-  socketUrl: readPublicEnv("VITE_SOCKET_URL") ?? browserOrigin,
+  apiBaseUrl: serverUrl("VITE_API_BASE_URL") ?? `${browserOrigin}/api`,
+  socketUrl: serverUrl("VITE_SOCKET_URL") ?? browserOrigin,
   defaultDataMode: (["live", "simulator"].includes(readPublicEnv("VITE_DATA_MODE") ?? "")
     ? readPublicEnv("VITE_DATA_MODE")
     : "demo") as DataMode,

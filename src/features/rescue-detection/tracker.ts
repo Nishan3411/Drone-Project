@@ -1,3 +1,4 @@
+import { uniqueId } from "@/lib/unique-id";
 import { rescueDetectionConfig } from "./config";
 import { detectorModelInfo, boxIou } from "./yolo-detector";
 import { isAnimalClass, RESCUE_OBJECT_CLASSES } from "@/shared/rescue-classes";
@@ -63,7 +64,7 @@ export class CentroidTracker {
         const prefix = item.objectType[0]!.toUpperCase() + item.objectType.slice(1);
         match = {
           id: `${prefix} #${String(this.sequence[item.objectType]).padStart(2, "0")}`,
-          detectionId: `DET-${crypto.randomUUID()}`,
+          detectionId: `DET-${uniqueId()}`,
           objectType: item.objectType,
           classId: item.classId,
           classScores: new Map([[item.objectType, item.confidence]]),

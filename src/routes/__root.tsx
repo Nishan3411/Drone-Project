@@ -131,9 +131,22 @@ function RootComponent() {
   );
 }
 
+/**
+ * The path of the page on screen. During a navigation the address already names the next page while
+ * the old one is still shown, and that old page must keep the providers it was rendered with.
+ */
+function useShownPath() {
+  return useRouterState({
+    select: (state) => {
+      const shown = state.matches.at(-1);
+      return shown && shown.routeId !== "__root__" ? shown.pathname : state.location.pathname;
+    },
+  });
+}
+
 function AuthGate() {
   const { authenticated, ready, user } = useAuth();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useShownPath();
   // The landing page is public and has no console chrome, signed in or not.
   if (pathname === "/") return <Outlet />;
   if (!ready) return <div className="min-h-screen bg-background" aria-label="Loading session" />;
@@ -155,7 +168,7 @@ function AuthenticatedConsole() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const { presenting } = useViewSettings();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useShownPath();
   // Narrow screens (phones, small projectors) get the icon-only sidebar so content has room.
   useEffect(() => {
     const narrow = window.matchMedia("(max-width: 1023px)");

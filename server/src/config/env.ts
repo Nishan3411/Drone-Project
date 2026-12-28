@@ -4,6 +4,8 @@ import { z } from "zod";
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
+  /** How many proxies sit in front of the server (most hosting providers: 1). */
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   CLIENT_URL: z.string().default("http://localhost:3000"),
   DB_HOST: z.string().default("127.0.0.1"),
   DB_PORT: z.coerce.number().int().positive().default(3306),
@@ -108,14 +110,21 @@ const configuredEmailProvider = (() => {
   if (parsed.NODE_ENV === "test" || parsed.DATA_MODE === "demo") return "test" as const;
   throw new Error("EMAIL_PROVIDER_MISCONFIGURED No complete Gmail or Resend configuration found");
 })();
+/** The defaults above and the sample values in .env.example are public, so they protect nothing. */
+function isPlaceholder(secret: string) {
+  return /change-me|^replace-with/.test(secret);
+}
 if (parsed.NODE_ENV === "production") {
-  if (parsed.JWT_SECRET === "development-only-secret-change-me-123456")
+  if (isPlaceholder(parsed.JWT_SECRET))
     throw new Error("Invalid production configuration: JWT_SECRET must be explicitly configured");
-  if (parsed.SIMULATOR_DEVICE_SECRET === "development-simulator-secret-change-me")
+  if (
+    (parsed.DRONE_PROVIDER ?? parsed.DATA_MODE) === "simulator" &&
+    isPlaceholder(parsed.SIMULATOR_DEVICE_SECRET)
+  )
     throw new Error(
       "Invalid production configuration: SIMULATOR_DEVICE_SECRET must be explicitly configured",
     );
-  if (parsed.DATA_MODE !== "demo" && !parsed.DB_PASSWORD)
+  if (parsed.DATA_MODE !== "demo" && (!parsed.DB_PASSWORD || isPlaceholder(parsed.DB_PASSWORD)))
     throw new Error("Invalid production configuration: DB_PASSWORD must be explicitly configured");
 }
 const provider = parsed.DRONE_PROVIDER ?? parsed.DATA_MODE;

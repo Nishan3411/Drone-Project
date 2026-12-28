@@ -15,7 +15,7 @@ SMTP_PORT=465
 SMTP_SECURE=true
 SMTP_USER=<sender Gmail address>
 SMTP_PASS=<Gmail App Password>
-SMTP_FROM=AI Rescue Command <sender Gmail address>
+SMTP_FROM=AeroGuard <sender Gmail address>
 ```
 
 Gmail requires an App Password where required by the Google account configuration. The normal Gmail account password must not be used. Store the App Password only in the untracked local `.env`. The SMTP transport is reused and verified once rather than reconnecting for every message.
@@ -25,7 +25,7 @@ Gmail requires an App Password where required by the Google account configuratio
 ```env
 EMAIL_PROVIDER=resend
 RESEND_API_KEY=<provider API key>
-RESEND_FROM_EMAIL=AI Rescue Command <accounts@your-verified-domain.example>
+RESEND_FROM_EMAIL=AeroGuard <accounts@your-verified-domain.example>
 ```
 
 The sender domain must be verified in Resend for arbitrary recipients. The Resend onboarding domain can send only to the email associated with the Resend account.
@@ -72,7 +72,7 @@ npm run dev:server
 npm run dev
 ```
 
-Open `http://localhost:8080/login`.
+Open `http://localhost:5173/login`.
 
 ## Suspended-account deletion
 

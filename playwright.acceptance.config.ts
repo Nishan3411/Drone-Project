@@ -9,6 +9,8 @@ export default defineConfig({
     baseURL: "http://127.0.0.1:8280",
     channel: "chrome",
     headless: true,
+    // A renamed button should fail quickly, not hang until the test times out.
+    actionTimeout: 15_000,
     permissions: ["geolocation"],
     geolocation: { latitude: 22.2954808, longitude: 73.3604398 },
   },

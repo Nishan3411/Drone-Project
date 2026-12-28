@@ -1,4 +1,4 @@
-# AI Rescue Command
+# AeroGuard
 
 ## Complete Project Report and Technical Documentation
 
@@ -11,7 +11,7 @@
 
 ## 1. Executive summary
 
-AI Rescue Command is a disaster-response coordination platform designed to help rescue teams detect people and animals, verify potential rescue targets, create alerts, plan response missions, validate routes, authorize emergency supplies, monitor simulated drone flights, and preserve a complete operational history.
+AeroGuard is a disaster-response coordination platform designed to help rescue teams detect people and animals, verify potential rescue targets, create alerts, plan response missions, validate routes, authorize emergency supplies, monitor simulated drone flights, and preserve a complete operational history.
 
 The system uses browser-based artificial intelligence to analyze webcam frames, images, and videos. AI results do not automatically trigger rescue actions. An authorized human operator must verify each detection before the platform creates a rescue alert. Commanders control mission authorization and supply dispatch, while observers receive read-only operational access and administrators manage users and monitor system activity.
 
@@ -387,7 +387,7 @@ Essential settings include:
 
 ```env
 PORT=4000
-CLIENT_URL=http://localhost:8080
+CLIENT_URL=http://localhost:5173
 DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_NAME=aegis_drone
@@ -421,7 +421,7 @@ Terminal 2:
 npm run dev
 ```
 
-Open `http://localhost:8080/login`.
+Open `http://localhost:5173/login`.
 
 ## 12. Operating modes
 
@@ -547,7 +547,7 @@ Recommended future phases are:
 
 ## 18. Conclusion
 
-AI Rescue Command demonstrates a complete software workflow for AI-assisted disaster-response coordination. It combines genuine browser inference, human verification, persistent alert and mission management, safe payload authorization, real-time simulated telemetry, immutable evidence, role separation, and auditability.
+AeroGuard demonstrates a complete software workflow for AI-assisted disaster-response coordination. It combines genuine browser inference, human verification, persistent alert and mission management, safe payload authorization, real-time simulated telemetry, immutable evidence, role separation, and auditability.
 
 The system is ready for an SIH software demonstration and has passed its defined acceptance boundary. Its strongest design principle is that AI and simulation assist human responders without silently claiming identity, life status, aviation approval, physical flight, or delivery that the system cannot prove. Future work can concentrate on physical providers, field accuracy, offline deployment, and production operations while retaining the existing mission and safety architecture.
 

@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { Server } from "socket.io";
 import { createApp } from "./app";
+import { loadSite } from "./site";
 import { env } from "./config/env";
 import { registerMissionSocket } from "./sockets/mission-socket";
 import { authenticateSocket } from "./services/auth-session";
@@ -11,7 +12,11 @@ process.on("unhandledRejection", (reason) => {
   console.error("Unhandled promise rejection", reason);
 });
 
-const app = createApp();
+// `npm start` serves the built website too; in development Vite does that.
+const site = env.NODE_ENV === "production" ? await loadSite() : undefined;
+if (env.NODE_ENV === "production" && !site)
+  console.warn("No built website found, serving the API only. Run `npm run build` first.");
+const app = createApp({ site });
 const httpServer = createServer(app);
 const io = new Server(httpServer, { cors: { origin: env.CLIENT_URL, credentials: true } });
 app.set("io", io);
@@ -25,7 +30,7 @@ void initializeDroneRuntime(io).catch((error) => {
 
 httpServer.listen(env.PORT, () => {
   console.log(
-    `Aegis API listening on http://localhost:${env.PORT} (${env.CONFIGURED_DATA_MODE} mode, ${env.DRONE_PROVIDER} drone provider)`,
+    `AeroGuard ${site ? "website and API" : "API"} listening on http://localhost:${env.PORT} (${env.CONFIGURED_DATA_MODE} mode, ${env.DRONE_PROVIDER} drone provider)`,
   );
 });
 

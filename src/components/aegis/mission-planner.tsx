@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
-import { io } from "socket.io-client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { openAuthenticatedSocket } from "@/services/socket/authenticated-socket";
 import { runtimeConfig } from "@/config/runtime";
 import { useAuth } from "@/lib/auth-context";
 import { useMission } from "@/lib/mission-store";
 import type { Telemetry } from "@/lib/mission-types";
 import { readOperatorSettings } from "@/lib/operator-settings";
 import { cn } from "@/lib/utils";
-import { authToken } from "@/services/api/api-client";
 import {
   missionService,
   type ApiMission,
@@ -30,23 +29,31 @@ export function useMissionPlans() {
   const [missions, setMissions] = useState<ApiMission[]>([]);
   const [selected, setSelected] = useState<ApiMission>();
   const [droneTelemetry, setDroneTelemetry] = useState<SimulatorTelemetry | null>(null);
-  const refresh = useCallback(
-    async (id?: string) => {
-      const list = await missionService.list();
-      setMissions(list);
-      const missionId = id ?? selected?.id ?? list[0]?.id;
-      if (missionId) setSelected(await missionService.get(missionId));
-    },
-    [selected?.id],
-  );
+  // The mission the user asked for last. A slower, older response must not replace it.
+  const wantedId = useRef<string | undefined>(undefined);
+  const refresh = useCallback(async (id?: string) => {
+    if (id) wantedId.current = id;
+    const list = await missionService.list();
+    setMissions(list);
+    wantedId.current ??= list[0]?.id;
+    const missionId = wantedId.current;
+    if (!missionId) return;
+    const mission = await missionService.get(missionId);
+    if (wantedId.current === missionId) setSelected(mission);
+  }, []);
+  const selectedId = selected?.id;
   useEffect(() => {
     void refresh().catch(() => undefined);
-    const socket = io(runtimeConfig.socketUrl, {
-      transports: ["websocket"],
-      auth: { token: authToken.get() },
-    });
+  }, [refresh]);
+  useEffect(() => {
+    setDroneTelemetry(null);
+    const { socket, close } = openAuthenticatedSocket();
     const update = () => void refresh().catch(() => undefined);
-    if (selected?.id) socket.emit("mission:join", selected.id);
+    // Runs on every (re)connection, so live updates resume after the server or network drops.
+    socket.on("connect", () => {
+      if (selectedId) socket.emit("mission:join", selectedId);
+    });
+    socket.io.on("reconnect", update);
     socket.on("DRONE_TELEMETRY", (event) => setDroneTelemetry(event));
     for (const event of [
       "MISSION_CREATED",
@@ -65,9 +72,10 @@ export function useMissionPlans() {
     ])
       socket.on(event, update);
     return () => {
-      socket.disconnect();
+      socket.io.off("reconnect", update);
+      close();
     };
-  }, [refresh, selected?.id]);
+  }, [refresh, selectedId]);
   return { missions, selected, refresh, droneTelemetry };
 }
 

@@ -7,3 +7,5 @@
 - Commands and authorization decisions create append-only mission events.
 - Production must use TLS, rotate `JWT_SECRET`, restrict integration endpoints with device credentials, and store secrets outside Git.
 - MySQL backups, telemetry retention, audit retention, and incident recovery must be configured before deployment.
+- `npm start` sends a content security policy with every page, hides internal error details and refuses sample secrets.
+- Set `TRUST_PROXY` to the number of proxies in front of the server; otherwise all visitors share one rate limit (too low) or can dodge it (too high).

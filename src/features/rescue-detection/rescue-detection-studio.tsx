@@ -983,11 +983,14 @@ export function RescueDetectionStudio() {
               </span>
             )}
             {videoCredit && (
-              <span className="absolute bottom-3 right-3 max-w-[60%] rounded-md bg-black/65 px-2 py-1 text-xs text-white/85">
+              <span className="absolute bottom-3 right-3 max-w-[60%] rounded-md max-sm:hidden bg-black/65 px-2 py-1 text-xs text-white/85">
                 {videoCredit}
               </span>
             )}
           </div>
+          {videoCredit && (
+            <p className="px-4 pt-2 text-xs text-muted-foreground sm:hidden">{videoCredit}</p>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
             <p className="min-w-0 flex-1 text-sm text-muted-foreground" aria-live="polite">
               {status}

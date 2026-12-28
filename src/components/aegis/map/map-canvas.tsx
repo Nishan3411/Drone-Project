@@ -264,8 +264,9 @@ export function MapCanvas({
         </p>
       )}
       <span
-        style={creditAt ?? { bottom: 4, left: 4 }}
-        className="absolute z-[1] flex items-center gap-1.5 rounded-sm bg-card/80 px-1 text-[0.6875rem] text-muted-foreground"
+        style={creditAt}
+        // On a phone the map buttons fill the bottom edge.
+        className="absolute left-1 top-1 z-[1] flex sm:bottom-1 sm:top-auto items-center gap-1.5 rounded-sm bg-card/80 px-1 text-[0.6875rem] text-muted-foreground"
       >
         {photos && satelliteIsMapTiler && (
           <a href="https://www.maptiler.com" target="_blank" rel="noreferrer">

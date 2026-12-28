@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { io } from "socket.io-client";
 import {
   Activity,
   ClipboardList,
@@ -29,8 +28,7 @@ import {
   type AdminUser,
   type AuditEvent,
 } from "@/services/api/admin-service";
-import { authToken } from "@/services/api/api-client";
-import { runtimeConfig } from "@/config/runtime";
+import { openAuthenticatedSocket } from "@/services/socket/authenticated-socket";
 import type { AlertItem } from "@/lib/mission-types";
 import { missionService, type ApiMission } from "@/services/api/mission-service";
 
@@ -70,11 +68,9 @@ function AdminDashboard() {
     void refresh().catch((e: unknown) =>
       setMessage(e instanceof Error ? e.message : "Unable to load administration"),
     );
-    const socket = io(runtimeConfig.socketUrl, {
-      transports: ["websocket"],
-      auth: { token: authToken.get() },
-    });
-    const update = () => void refresh();
+    const { socket, close } = openAuthenticatedSocket();
+    const update = () => void refresh().catch(() => undefined);
+    socket.io.on("reconnect", update);
     socket.on("USER_DELETED", (event: { userId?: string }) => {
       if (event.userId)
         setUsers((current) => current.filter((account) => account.id !== event.userId));
@@ -106,7 +102,7 @@ function AdminDashboard() {
     ])
       socket.on(event, update);
     return () => {
-      socket.disconnect();
+      close();
     };
   }, []);
   const counts = useMemo(
