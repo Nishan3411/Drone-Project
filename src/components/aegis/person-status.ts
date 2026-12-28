@@ -26,7 +26,7 @@ export const NEED_SHORT: Record<RescueSituation, string> = {
   in_water: "In flood water",
   lying_down: "Possibly injured",
   stranded: "Stranded",
-  on_dry_ground: "On dry ground",
+  on_dry_ground: "No water seen",
 };
 
 /** The kit the courier drops for a person, in plain words. */

@@ -41,6 +41,7 @@ import {
   PAYLOAD_LABEL,
   PRIORITY_LABEL,
   waterAroundBox,
+  waterOnGround,
   type NeedsAssessment,
 } from "./needs-assessment";
 import { estimateGroundPosition } from "./georeference";
@@ -322,6 +323,12 @@ export function RescueDetectionStudio() {
                   box: person.bbox,
                   others: people.filter((other) => other !== person).map((other) => other.bbox),
                   waterFraction: waterAroundBox(pixels, canvas.width, canvas.height, person.bbox),
+                  groundWaterFraction: waterOnGround(
+                    pixels,
+                    canvas.width,
+                    canvas.height,
+                    person.bbox,
+                  ),
                   stationarySec,
                 }),
               );

@@ -72,6 +72,37 @@ export function waterAroundBox(
   return sampled ? water / sampled : 0;
 }
 
+/**
+ * Fraction of the ground below and beside a person that looks like flood water. Someone on or
+ * inside a vehicle has only the vehicle right next to them, so this looks past it. It starts at
+ * their feet: higher up, a drone sees grey walls and sky, which look like silty water.
+ * Undefined when the person is at the bottom edge and too little ground is visible.
+ */
+export function waterOnGround(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  box: PixelBox,
+): number | undefined {
+  const reach = Math.max(box.height, box.width) * 2.5;
+  const feet = box.y + box.height;
+  const x0 = Math.max(0, Math.round(box.x - reach));
+  const x1 = Math.min(width, Math.round(box.x + box.width + reach));
+  const y0 = Math.max(0, Math.round(feet));
+  const y1 = Math.min(height, Math.round(feet + reach));
+  if (y1 - y0 < box.height * 0.25) return undefined;
+  const step = Math.max(1, Math.round(reach / 60));
+  let sampled = 0;
+  let water = 0;
+  for (let y = y0; y < y1; y += step)
+    for (let x = x0; x < x1; x += step) {
+      const i = (y * width + x) * 4;
+      sampled += 1;
+      if (isFloodWaterPixel(pixels[i]!, pixels[i + 1]!, pixels[i + 2]!)) water += 1;
+    }
+  return sampled ? water / sampled : undefined;
+}
+
 /** Other people close enough to count as one group (within ~1.5 body heights). */
 export function groupMembers(box: PixelBox, others: readonly PixelBox[]) {
   const cx = box.x + box.width / 2;
@@ -89,20 +120,32 @@ export function assessNeeds(input: {
   /** Boxes of the other people in the same frame. */
   others: readonly PixelBox[];
   waterFraction: number;
+  /** From `waterOnGround`, when enough ground is visible. */
+  groundWaterFraction?: number | undefined;
   /** Seconds the person has been tracked without moving, if known. */
   stationarySec?: number;
 }): NeedsAssessment {
-  const { box, others, waterFraction, stationarySec = 0 } = input;
+  const { box, others, stationarySec = 0 } = input;
+  const beside = input.waterFraction;
+  const ground = input.groundWaterFraction ?? 0;
+  const waterFraction = Math.max(beside, ground);
   const groupSize = 1 + groupMembers(box, others);
   const lying = box.width > box.height * 1.15;
-  const inWater = waterFraction >= 0.45;
+  const inWater = beside >= 0.45 || ground >= 0.55;
   const reasons: string[] = [];
 
-  if (inWater)
-    reasons.push(`Surrounded by flood water (${Math.round(waterFraction * 100)}% of nearby area)`);
+  if (inWater && beside < 0.45)
+    reasons.push(
+      `Cut off: flood water covers ${Math.round(ground * 100)}% of the ground below and around them`,
+    );
+  else if (inWater)
+    reasons.push(`Surrounded by flood water (${Math.round(beside * 100)}% of nearby area)`);
   else if (waterFraction >= 0.2)
     reasons.push(`Flood water nearby (${Math.round(waterFraction * 100)}% of nearby area)`);
-  else reasons.push(`Mostly dry ground around them (${Math.round(waterFraction * 100)}% water)`);
+  else
+    reasons.push(
+      `Little or no flood water seen around them (${Math.round(waterFraction * 100)}% water)`,
+    );
   if (lying) reasons.push("Body is horizontal: possibly injured or unconscious");
   if (groupSize > 1)
     reasons.push(`${groupSize} people together in one spot: one drop can reach all`);
@@ -140,7 +183,7 @@ export function assessNeeds(input: {
     };
   return {
     situation: "on_dry_ground",
-    label: "On dry ground, likely safe",
+    label: "No flood water seen nearby",
     payloadKind: "food",
     priority: 3,
     groupSize,
