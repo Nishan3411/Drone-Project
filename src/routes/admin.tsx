@@ -111,7 +111,6 @@ function AdminDashboard() {
       active: users.filter((u) => u.status === "ACTIVE").length,
       "to approve": users.filter((u) => u.status === "EMAIL_VERIFIED").length,
       operators: users.filter((u) => u.role === "operator").length,
-      observers: users.filter((u) => u.role === "observer").length,
       commanders: users.filter((u) => u.role === "commander").length,
     }),
     [users],
@@ -147,7 +146,7 @@ function AdminDashboard() {
       setMessage(e instanceof Error ? e.message : "Unable to create user");
     }
   };
-  const assign = async (account: AdminUser, role: "operator" | "observer" | "commander") => {
+  const assign = async (account: AdminUser, role: "operator" | "commander") => {
     try {
       await adminService.updateUser({ ...account, role, status: "ACTIVE" });
       await refresh();
@@ -155,6 +154,20 @@ function AdminDashboard() {
       setMessage(e instanceof Error ? e.message : "Unable to activate user");
     }
   };
+  const approveAs = (account: AdminUser) => (
+    <select
+      aria-label={`Approve ${account.displayName} as`}
+      defaultValue=""
+      onChange={(e) => void assign(account, e.target.value as "operator" | "commander")}
+      className="bg-background p-1"
+    >
+      <option value="" disabled>
+        {account.requestedRole ? `Approve (asked for ${account.requestedRole})` : "Approve as…"}
+      </option>
+      <option value="operator">Operator</option>
+      <option value="commander">Commander</option>
+    </select>
+  );
   const resend = async (account: AdminUser) => {
     setMessage("");
     setVerificationPreviewUrl("");
@@ -171,13 +184,9 @@ function AdminDashboard() {
     }
   };
   const suspend = async (account: AdminUser) => {
-    if (account.role === "admin") return;
+    if (account.role === "admin" || account.role === "unassigned") return;
     try {
-      await adminService.updateUser({
-        ...account,
-        role: account.role === "unassigned" ? "observer" : account.role,
-        status: "SUSPENDED",
-      });
+      await adminService.updateUser({ ...account, status: "SUSPENDED" });
       await refresh();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Unable to suspend user");
@@ -354,26 +363,7 @@ function AdminDashboard() {
                     </td>
                     <td className="p-2">
                       {account.status === "EMAIL_VERIFIED" ? (
-                        <select
-                          aria-label={`Approve ${account.displayName} as`}
-                          defaultValue=""
-                          onChange={(e) =>
-                            void assign(
-                              account,
-                              e.target.value as "operator" | "observer" | "commander",
-                            )
-                          }
-                          className="bg-background p-1"
-                        >
-                          <option value="" disabled>
-                            {account.requestedRole
-                              ? `Approve (asked for ${account.requestedRole})`
-                              : "Approve as…"}
-                          </option>
-                          <option value="operator">Operator</option>
-                          <option value="observer">Observer</option>
-                          <option value="commander">Commander</option>
-                        </select>
+                        approveAs(account)
                       ) : account.status === "PENDING_EMAIL_VERIFICATION" ? (
                         <button
                           onClick={() => void resend(account)}
@@ -387,20 +377,19 @@ function AdminDashboard() {
                         </button>
                       ) : account.status === "SUSPENDED" ? (
                         <span className="flex flex-wrap gap-x-3 gap-y-1">
-                          {account.emailVerifiedAt && account.role !== "admin" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void assign(
-                                  account,
-                                  account.role as "operator" | "observer" | "commander",
-                                )
-                              }
-                              className="text-primary"
-                            >
-                              Reactivate
-                            </button>
-                          )}
+                          {account.role === "unassigned" && approveAs(account)}
+                          {account.emailVerifiedAt &&
+                            (account.role === "operator" || account.role === "commander") && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void assign(account, account.role as "operator" | "commander")
+                                }
+                                className="text-primary"
+                              >
+                                Reactivate
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => {

@@ -11,7 +11,6 @@ if (env.NODE_ENV === "production") {
 const seedPassword = process.env["SEED_PASSWORD"] || "AegisDemo!2026";
 const passwordHash = await hash(seedPassword, 12);
 for (const user of [
-  ["OBS-101", "observer@aegis.local", "Anita Observer", "observer"],
   ["OPS-114", "operator@aegis.local", "Rahul Operator", "operator"],
   ["CMD-201", "commander@aegis.local", "Cpt. R. Deshmukh", "commander"],
   ["ADM-001", "admin@aegis.local", "System Administrator", "admin"],
@@ -37,7 +36,7 @@ await db.execute(
     "IN_PROGRESS",
   ],
 );
-for (const userId of ["OBS-101", "OPS-114", "CMD-201", "ADM-001"]) {
+for (const userId of ["OPS-114", "CMD-201", "ADM-001"]) {
   await db.execute("INSERT IGNORE INTO mission_members (mission_id,user_id) VALUES (?,?)", [
     "AG-2026-042",
     userId,

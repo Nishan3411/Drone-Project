@@ -96,7 +96,7 @@ apiRouter.post("/auth/demo", async (req, res) => {
     });
   // Demo mode only: optionally sign in as a specific demo role (defaults to the first demo user).
   const { role } = z
-    .object({ role: z.enum(["observer", "operator", "commander"]).optional() })
+    .object({ role: z.enum(["operator", "commander"]).optional() })
     .parse(req.body ?? {});
   const demoUser =
     (role && demoStore.users.find((candidate) => candidate.role === role)) || demoStore.users[0]!;
@@ -235,7 +235,7 @@ apiRouter.post("/auth/register", async (req, res) => {
       name: z.string().trim().min(2, "Enter your full name.").max(120),
       email: emailAddress,
       password: strongPassword,
-      requestedRole: z.enum(["observer", "operator", "commander"]),
+      requestedRole: z.enum(["operator", "commander"]),
     })
     .parse(req.body);
   if (await repositories.auth.findUserByEmail(input.email))
@@ -1606,9 +1606,15 @@ async function transitionSupplyMission(req: Request, res: Response, to: SupplyMi
         return res.status(404).json({
           error: { code: "SUPPLY_MISSION_NOT_FOUND", message: "Supply mission not found" },
         });
-      assertTransition(mission.status as SupplyMissionState, to);
       const now = new Date();
-      if ((to === "DISPATCHED" || to === "DELIVERED") && mission.authorizationExpiresAt)
+      assertTransition(
+        mission.status as SupplyMissionState,
+        to,
+        mission.authorizationExpiresAt as string | undefined,
+        now,
+      );
+      // Approval gates the launch; once dispatched, the flight may outlast it.
+      if (to === "DISPATCHED" && mission.authorizationExpiresAt)
         assertAuthorizationValid(String(mission.authorizationExpiresAt), now);
       if (to === "AUTHORIZED") {
         const detection = demoStore.detections.find((item) => item.id === mission.detectionId);
@@ -1997,7 +2003,7 @@ apiRouter.get("/admin/audit-events", requireRole("admin"), async (_req, res) => 
 apiRouter.patch("/admin/users/:id", requireRole("admin"), async (req, res) => {
   const input = z
     .object({
-      role: z.enum(["observer", "operator", "commander"]),
+      role: z.enum(["operator", "commander"]),
       status: z.enum(["ACTIVE", "SUSPENDED", "DISABLED"]),
       missionId: z.string().min(1).optional(),
     })

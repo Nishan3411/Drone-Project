@@ -12,12 +12,10 @@ describe("admin and operations separation", () => {
   let admin = "";
   let operator = "";
   let commander = "";
-  let observer = "";
   beforeAll(async () => {
     admin = (await login("admin@aegis.local")).body.data.token;
     operator = (await login("operator@aegis.local")).body.data.token;
     commander = (await login("commander@aegis.local")).body.data.token;
-    observer = (await login("observer@aegis.local")).body.data.token;
   });
 
   it("does not take sign-ups without a database", async () => {
@@ -74,7 +72,7 @@ describe("admin and operations separation", () => {
       .delete(`/api/admin/users/${target.id}`)
       .send({ confirmation: "DELETE" })
       .expect(401);
-    for (const token of [operator, commander, observer])
+    for (const token of [operator, commander])
       await supertest(app)
         .delete(`/api/admin/users/${target.id}`)
         .set("Authorization", `Bearer ${token}`)

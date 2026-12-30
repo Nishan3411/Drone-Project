@@ -4,7 +4,7 @@ export interface AuthUser {
   id: string;
   email: string;
   displayName: string;
-  role: "unassigned" | "observer" | "operator" | "commander" | "admin";
+  role: "unassigned" | "operator" | "commander" | "admin";
   mustChangePassword?: boolean;
 }
 
@@ -17,7 +17,7 @@ export const authService = {
     name: string;
     email: string;
     password: string;
-    requestedRole: "observer" | "operator" | "commander";
+    requestedRole: "operator" | "commander";
   }) {
     return (
       await apiRequest<{ data: { email: string; emailSent: boolean; previewUrl?: string } }>(
@@ -50,7 +50,7 @@ export const authService = {
     authToken.set(response.data.token);
     return response.data.user;
   },
-  async demoLogin(role?: "observer" | "operator" | "commander") {
+  async demoLogin(role?: "operator" | "commander") {
     const response = await apiRequest<{ data: { token: string; user: AuthUser } }>("/auth/demo", {
       method: "POST",
       ...(role ? { body: JSON.stringify({ role }) } : {}),

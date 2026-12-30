@@ -16,7 +16,7 @@ The full browser workflow—genuine YOLO inference, operator verification, persi
 | ---------------------- | ------- | --------------------------------------------------------------------------------------------------- |
 | Authentication         | PASS    | JWT login/logout/expiry and route protection tested                                                 |
 | Email verification     | PARTIAL | Secure hashed challenges exist; external sender deliverability depends on provider configuration    |
-| RBAC                   | PASS    | Observer/operator/commander/admin denials tested server-side                                        |
+| RBAC                   | PASS    | Operator/commander/admin denials tested server-side                                                 |
 | Admin dashboard        | PASS    | Separate route, user management, audit/system views and Socket updates                              |
 | Operations dashboard   | PASS    | Authenticated operational state and route guards                                                    |
 | AI detection           | PASS    | Genuine browser person inference and six deterministic pipeline cases                               |

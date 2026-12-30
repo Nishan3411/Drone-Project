@@ -16,7 +16,6 @@ with DEMO mode and no external email provider, so it cannot reuse a running LIVE
 3. Start the API with `npm run dev:server`.
 4. Start the frontend with `npm run dev`.
 5. Sign in with one of the safe demo accounts below. All use `AegisDemo!2026`:
-   - `observer@aegis.local` — read-only
    - `operator@aegis.local` — detection verification and supply requests
    - `commander@aegis.local` — authorization and simulated dispatch/delivery
    - `admin@aegis.local` — user access and system settings
@@ -82,7 +81,7 @@ Arbitrary-recipient verification can use Gmail SMTP with `EMAIL_PROVIDER=gmail`,
 ## Administration and account recovery
 
 - LIVE users can create accounts with their real name, email address, password, and a requested
-  Observer, Operator, or Commander role. Administrator cannot be selected during registration.
+  Operator or Commander role. Administrator cannot be selected during registration.
 - New accounts move through `PENDING_VERIFICATION` → `PENDING_APPROVAL` → `ACTIVE`. Email verification
   is mandatory, and an existing administrator must approve the requested role and mission assignment
   before login is permitted.
@@ -138,7 +137,7 @@ the migrate → seed → create workflow → backend restart → re-query proced
 
 Verified rescue detections now create authoritative alerts with the lifecycle `CREATED → ACKNOWLEDGED → ASSIGNED → IN_PROGRESS → RESOLVED`. Commander-only escalation and cancellation branches are also supported. Live-mode creation and each transition persist the alert, mission event, and audit record in one MySQL transaction; transitions lock the alert row to prevent duplicate concurrent updates.
 
-Operators can acknowledge, start, and resolve alerts assigned to them. Commanders can acknowledge, assign active verified mission members, start/resolve with override authority, escalate, or cancel. Observers and administrators have read-only access; the administrator dashboard receives lifecycle updates through Socket.IO.
+Operators can acknowledge, start, and resolve alerts assigned to them. Commanders can acknowledge, assign active verified mission members, start/resolve with override authority, escalate, or cancel. Administrators have read-only access; the administrator dashboard receives lifecycle updates through Socket.IO.
 
 Run `npm run db:migrate` before starting a live backend. Verification commands are `npm test`, `npm run test:mysql`, `npm run test:e2e`, `npm run typecheck`, `npm run typecheck:server`, and `npm run build`.
 

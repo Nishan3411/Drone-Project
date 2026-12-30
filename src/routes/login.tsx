@@ -16,7 +16,7 @@ import { ApiError } from "@/services/api/api-client";
 import { authService, type AuthUser } from "@/services/api/auth-service";
 
 type View = "sign-in" | "sign-up" | "check-email" | "forgot" | "reset";
-type RequestedRole = "observer" | "operator" | "commander";
+type RequestedRole = "operator" | "commander";
 
 export const Route = createFileRoute("/login")({
   head: () => ({ meta: [{ title: "Sign in — AeroGuard" }] }),
@@ -32,7 +32,6 @@ const TITLES: Record<View, string> = {
 };
 
 const ROLES: Record<RequestedRole, string> = {
-  observer: "Observer: watch rescues",
   operator: "Operator: confirm people and plan missions",
   commander: "Commander: also approve and send deliveries",
 };
@@ -46,7 +45,7 @@ function LoginPage() {
   const [password, setPassword] = useState("");
   const [repeated, setRepeated] = useState("");
   const [name, setName] = useState("");
-  const [requestedRole, setRequestedRole] = useState<RequestedRole>("observer");
+  const [requestedRole, setRequestedRole] = useState<RequestedRole>("operator");
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState<string>();
   const [busy, setBusy] = useState(false);

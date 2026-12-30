@@ -28,7 +28,6 @@ sign in with a demo account. They all use the password `AegisDemo!2026`:
 
 | Account                 | Can do                                            |
 | ----------------------- | ------------------------------------------------- |
-| `observer@aegis.local`  | Look at everything                                |
 | `operator@aegis.local`  | Confirm people, plan missions, request deliveries |
 | `commander@aegis.local` | All of that, plus approve and dispatch deliveries |
 | `admin@aegis.local`     | Manage user accounts                              |

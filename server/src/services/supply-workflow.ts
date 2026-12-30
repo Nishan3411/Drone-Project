@@ -83,7 +83,23 @@ export function calculatePayloadWeight(
   return { ...item, quantity, totalWeightKg, capacityKg };
 }
 
-export function assertTransition(from: SupplyMissionState, to: SupplyMissionState) {
+const isExpired = (expiresAt: string | Date, now: Date) =>
+  new Date(expiresAt).getTime() <= now.getTime();
+
+/** Pass the approval's expiry time so that a commander can approve again once it has run out. */
+export function assertTransition(
+  from: SupplyMissionState,
+  to: SupplyMissionState,
+  authorizationExpiresAt?: string | Date | null,
+  now = new Date(),
+) {
+  if (
+    from === "AUTHORIZED" &&
+    to === "AUTHORIZED" &&
+    authorizationExpiresAt &&
+    isExpired(authorizationExpiresAt, now)
+  )
+    return;
   if (!transitions[from].includes(to))
     throw new SupplyWorkflowError(
       "INVALID_MISSION_TRANSITION",
@@ -92,6 +108,9 @@ export function assertTransition(from: SupplyMissionState, to: SupplyMissionStat
 }
 
 export function assertAuthorizationValid(expiresAt: string | Date, now = new Date()) {
-  if (new Date(expiresAt).getTime() <= now.getTime())
-    throw new SupplyWorkflowError("AUTHORIZATION_EXPIRED", "Mission authorization has expired");
+  if (isExpired(expiresAt, now))
+    throw new SupplyWorkflowError(
+      "AUTHORIZATION_EXPIRED",
+      "Mission authorization has expired. Approve the delivery again.",
+    );
 }

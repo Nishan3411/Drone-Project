@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { findRescueAlert, isPersistedAlert } from "@/domain/mission/rescue-workflow";
 import { Panel, StatusBadge, DataRow } from "@/components/aegis/primitives";
 import { severityMeta } from "@/components/aegis/alert-meta";
@@ -89,6 +89,9 @@ const STAGES = ["PENDING", "AUTHORIZED", "DISPATCHED", "DELIVERED"] as const;
 const textArea =
   "w-full rounded-md border border-input bg-background p-2 text-sm text-foreground placeholder:text-muted-foreground";
 
+/** The server asks for at least this many characters. */
+const MIN_REASON = 15;
+
 function AlertsPage() {
   const { user } = useAuth();
   const {
@@ -113,6 +116,8 @@ function AlertsPage() {
   const [resolutionNote, setResolutionNote] = useState("");
   const [actionReason, setActionReason] = useState("");
   const [authorizationReason, setAuthorizationReason] = useState("");
+  const [reasonAsked, setReasonAsked] = useState(false);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
   const rescueTarget = useMemo(
     () => verifiedRescueTargets.find((target) => target.id === open?.rescueTargetId),
     [open?.rescueTargetId, verifiedRescueTargets],
@@ -123,8 +128,19 @@ function AlertsPage() {
     if (suggestedKind) setPayloadKind(suggestedKind);
     setQuantity(1);
     setAuthorizationReason("");
+    setReasonAsked(false);
   }, [rescueTarget?.id, suggestedKind]);
   const needsJustification = !!rescueTarget && rescueTarget.confidence < 90;
+  const reasonMissing = needsJustification && authorizationReason.trim().length < MIN_REASON;
+  const suggestedReason =
+    rescueTarget?.assessment?.situation === "in_water"
+      ? "I checked the drone photo: a person is cut off by flood water and needs help now."
+      : "I checked the drone photo: this is a person who needs help.";
+  // An approval is only good for a few minutes; after that the commander has to approve again.
+  const approvalExpired =
+    rescueTarget?.status === "AUTHORIZED" &&
+    !!rescueTarget.authorizationExpiresAt &&
+    Date.parse(rescueTarget.authorizationExpiresAt) <= now;
   const locationReady =
     !rescueTarget ||
     rescueTarget.simulatedLocation ||
@@ -427,10 +443,20 @@ function AlertsPage() {
                 )}
               </SheetHeader>
 
+              {workflowError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {workflowError}
+                </p>
+              )}
+
               {rescueTarget && (
                 <section className="space-y-3" aria-label="Rescue">
                   <div className="rounded-lg bg-elevated/60 px-3 py-2.5 text-sm">
-                    <div className="font-medium">{personStatus(rescueTarget, fleet)}</div>
+                    <div className="font-medium">
+                      {approvalExpired
+                        ? "Approval ran out, approve again"
+                        : personStatus(rescueTarget, fleet)}
+                    </div>
                     {rescueTarget.supplyMissionId && (
                       <ol className="mt-2 flex flex-wrap gap-1" aria-label="Delivery progress">
                         {STAGES.map((stage) => {
@@ -455,7 +481,7 @@ function AlertsPage() {
                     )}
                   </div>
 
-                  {rescueTarget.status === "VERIFIED" && user?.role !== "observer" && (
+                  {rescueTarget.status === "VERIFIED" && canOperate && (
                     <div className="space-y-3 rounded-lg border border-border p-3">
                       <h3 className="text-sm font-semibold">Plan the kit</h3>
                       {rescueTarget.assessment && (
@@ -537,59 +563,108 @@ function AlertsPage() {
                     </div>
                   )}
 
-                  {rescueTarget.status === "PENDING" && user?.role === "commander" && (
-                    <div className="space-y-2 rounded-lg border border-border p-3">
-                      <h3 className="text-sm font-semibold">Approve the delivery</h3>
-                      {needsJustification && (
-                        <label className="block text-xs text-muted-foreground">
-                          AI confidence is{" "}
-                          <span className="font-semibold text-warning">
-                            {rescueTarget.confidence.toFixed(1)}%
-                          </span>{" "}
-                          (below 90%). Why is this delivery justified? This goes in the audit log.
-                          <textarea
-                            aria-label="Authorization justification"
-                            value={authorizationReason}
-                            onChange={(event) => setAuthorizationReason(event.target.value)}
-                            placeholder="e.g. Person visibly stranded on a submerged vehicle in the drone video"
-                            className={cn(textArea, "mt-1 min-h-16")}
-                          />
-                        </label>
-                      )}
-                      <Button
-                        className="w-full"
-                        disabled={
-                          workflowBusy ||
-                          (needsJustification && authorizationReason.trim().length < 15)
-                        }
-                        onClick={() =>
+                  {(rescueTarget.status === "PENDING" || approvalExpired) &&
+                    user?.role === "commander" && (
+                      <form
+                        className="space-y-2 rounded-lg border border-border p-3"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (reasonMissing) {
+                            setReasonAsked(true);
+                            reasonRef.current?.focus();
+                            return;
+                          }
                           void runWorkflow(() =>
                             authorizeRescueDelivery(
                               rescueTarget.id,
                               needsJustification ? authorizationReason.trim() : undefined,
                             ),
-                          )
+                          );
+                        }}
+                      >
+                        <h3 className="text-sm font-semibold">
+                          {approvalExpired ? "Approve the delivery again" : "Approve the delivery"}
+                        </h3>
+                        {approvalExpired && (
+                          <p className="text-xs text-warning">
+                            The last approval ran out before the courier left.
+                          </p>
+                        )}
+                        {needsJustification && (
+                          <>
+                            <label className="block text-xs text-muted-foreground">
+                              AI confidence is{" "}
+                              <span className="font-semibold text-warning">
+                                {rescueTarget.confidence.toFixed(1)}%
+                              </span>{" "}
+                              (below 90%), so write why this delivery is needed. It is saved in the
+                              audit log.
+                              <textarea
+                                ref={reasonRef}
+                                aria-label="Authorization justification"
+                                aria-describedby="authorization-reason-hint"
+                                aria-invalid={reasonAsked && reasonMissing}
+                                value={authorizationReason}
+                                onChange={(event) => setAuthorizationReason(event.target.value)}
+                                placeholder="Type your reason here"
+                                className={cn(
+                                  textArea,
+                                  "mt-1 min-h-16",
+                                  reasonAsked && reasonMissing && "border-destructive",
+                                )}
+                              />
+                            </label>
+                            <p
+                              id="authorization-reason-hint"
+                              role={reasonAsked && reasonMissing ? "alert" : undefined}
+                              className={cn(
+                                "text-xs",
+                                !reasonMissing
+                                  ? "text-success"
+                                  : reasonAsked
+                                    ? "font-medium text-destructive"
+                                    : "text-muted-foreground",
+                              )}
+                            >
+                              {reasonMissing
+                                ? `Write a reason first: at least ${MIN_REASON} characters (${authorizationReason.trim().length} so far).`
+                                : "Reason added. You can authorize now."}
+                            </p>
+                            {reasonMissing && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-auto w-full whitespace-normal py-1.5 text-left text-xs"
+                                onClick={() => setAuthorizationReason(suggestedReason)}
+                              >
+                                Use: “{suggestedReason}”
+                              </Button>
+                            )}
+                          </>
+                        )}
+                        <Button type="submit" className="w-full" disabled={workflowBusy}>
+                          <CheckCircle2 /> Authorize simulated delivery
+                        </Button>
+                      </form>
+                    )}
+
+                  {rescueTarget.status === "AUTHORIZED" &&
+                    !approvalExpired &&
+                    user?.role === "commander" && (
+                      <Button
+                        className="w-full"
+                        disabled={workflowBusy}
+                        onClick={() =>
+                          void runWorkflow(() => dispatchRescueDelivery(rescueTarget.id))
                         }
                       >
-                        <CheckCircle2 /> Authorize simulated delivery
+                        <Truck />
+                        {courierId
+                          ? `Dispatch courier ${courierId} — simulation`
+                          : "Dispatch supply — simulation"}
                       </Button>
-                    </div>
-                  )}
-
-                  {rescueTarget.status === "AUTHORIZED" && user?.role === "commander" && (
-                    <Button
-                      className="w-full"
-                      disabled={workflowBusy}
-                      onClick={() =>
-                        void runWorkflow(() => dispatchRescueDelivery(rescueTarget.id))
-                      }
-                    >
-                      <Truck />
-                      {courierId
-                        ? `Dispatch courier ${courierId} — simulation`
-                        : "Dispatch supply — simulation"}
-                    </Button>
-                  )}
+                    )}
 
                   {rescueTarget.status === "DISPATCHED" && courierId && (
                     <div
@@ -763,11 +838,6 @@ function AlertsPage() {
               {notice && (
                 <p role="status" className="rounded-lg bg-elevated/60 px-3 py-2 text-sm">
                   {notice}
-                </p>
-              )}
-              {workflowError && (
-                <p role="alert" className="text-sm text-destructive">
-                  {workflowError}
                 </p>
               )}
 

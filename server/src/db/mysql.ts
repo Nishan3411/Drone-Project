@@ -1,7 +1,9 @@
 import mysql from "mysql2/promise";
 import { env } from "../config/env";
+import { localConnectionOptions } from "./local-connection";
 
 export const db = mysql.createPool({
+  ...localConnectionOptions,
   host: env.DB_HOST,
   port: env.DB_PORT,
   database: env.DB_NAME,

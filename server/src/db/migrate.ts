@@ -2,8 +2,10 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
 import { env } from "../config/env";
+import { localConnectionOptions } from "./local-connection";
 
 const connection = await mysql.createConnection({
+  ...localConnectionOptions,
   host: env.DB_HOST,
   port: env.DB_PORT,
   user: env.DB_USER,
@@ -79,7 +81,7 @@ const userColumns: Record<string, string> = {
   email_verified_at: "DATETIME(3)",
   must_change_password: "BOOLEAN NOT NULL DEFAULT TRUE",
   created_by: "CHAR(36)",
-  requested_role: "ENUM('observer','operator','commander')",
+  requested_role: "ENUM('operator','commander')",
 };
 for (const [column, definition] of Object.entries(userColumns)) {
   const [rows] = await connection.query<mysql.RowDataPacket[]>(
@@ -89,9 +91,7 @@ for (const [column, definition] of Object.entries(userColumns)) {
   if (rows.length === 0)
     await connection.query(`ALTER TABLE users ADD COLUMN \`${column}\` ${definition}`);
 }
-await connection.query(
-  "ALTER TABLE users MODIFY role ENUM('unassigned','observer','operator','commander','admin') NOT NULL DEFAULT 'unassigned'",
-);
+// The history keeps 'observer' so that older records stay as they were.
 await connection.query(
   "ALTER TABLE audit_events MODIFY role ENUM('unassigned','observer','operator','commander','admin') NULL",
 );
@@ -108,6 +108,20 @@ await connection.query("UPDATE users SET status='EMAIL_VERIFIED' WHERE status='P
 await connection.query(
   "ALTER TABLE users MODIFY status ENUM('PENDING_EMAIL_VERIFICATION','EMAIL_VERIFIED','ACTIVE','SUSPENDED','DISABLED','LOCKED') NOT NULL DEFAULT 'PENDING_EMAIL_VERIFICATION'",
 );
+// The observer role was removed. Its demo account goes; anyone else who had the role waits for an
+// administrator to give them a new one, so nobody gains rights by accident.
+await connection.query(
+  "ALTER TABLE users MODIFY role ENUM('unassigned','observer','operator','commander','admin') NOT NULL DEFAULT 'unassigned'",
+);
+await connection.query("DELETE FROM users WHERE id='OBS-101' AND email='observer@aegis.local'");
+await connection.query(
+  "UPDATE users SET status=IF(status='ACTIVE','EMAIL_VERIFIED',status), role='unassigned' WHERE role='observer'",
+);
+await connection.query("UPDATE users SET requested_role=NULL WHERE requested_role='observer'");
+await connection.query(
+  "ALTER TABLE users MODIFY role ENUM('unassigned','operator','commander','admin') NOT NULL DEFAULT 'unassigned'",
+);
+await connection.query("ALTER TABLE users MODIFY requested_role ENUM('operator','commander')");
 for (const [column, definition] of Object.entries({
   attempt_count: "SMALLINT UNSIGNED NOT NULL DEFAULT 0",
   last_attempt_at: "DATETIME(3)",

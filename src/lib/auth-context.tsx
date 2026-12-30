@@ -21,7 +21,7 @@ interface AuthContextValue {
   ready: boolean;
   login(email: string, password: string): Promise<AuthUser>;
   /** Demo mode only. Without a role the server signs in its first demo user (the operator). */
-  demoLogin(role?: "observer" | "operator" | "commander"): Promise<AuthUser>;
+  demoLogin(role?: "operator" | "commander"): Promise<AuthUser>;
   logout(): Promise<void>;
 }
 

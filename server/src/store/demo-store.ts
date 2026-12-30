@@ -3,7 +3,7 @@ import { hashSync } from "bcryptjs";
 
 const DEMO_EPOCH = Date.now(); // fixed per process so every reset is byte-identical
 
-export type Role = "unassigned" | "observer" | "operator" | "commander" | "admin";
+export type Role = "unassigned" | "operator" | "commander" | "admin";
 export interface DemoUser {
   id: string;
   email: string;
@@ -85,15 +85,6 @@ export const demoStore = {
       passwordHash: hashSync("AegisDemo!2026", 10),
       displayName: "Cpt. R. Deshmukh",
       role: "commander" as Role,
-      status: "ACTIVE" as const,
-      emailVerifiedAt: "2026-08-01T00:00:00.000Z",
-    },
-    {
-      id: "OBS-101",
-      email: "observer@aegis.local",
-      passwordHash: hashSync("AegisDemo!2026", 10),
-      displayName: "Anita Observer",
-      role: "observer" as Role,
       status: "ACTIVE" as const,
       emailVerifiedAt: "2026-08-01T00:00:00.000Z",
     },

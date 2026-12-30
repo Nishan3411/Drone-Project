@@ -8,7 +8,7 @@ const alertId = "ALR-MISSION-API";
 const tokens: Record<string, string> = {};
 describe("mission management API", () => {
   beforeAll(async () => {
-    for (const role of ["operator", "commander", "observer", "admin"]) {
+    for (const role of ["operator", "commander", "admin"]) {
       const response = await supertest(app)
         .post("/api/auth/login")
         .send({ email: `${role}@aegis.local`, password: "AegisDemo!2026" });
@@ -89,14 +89,13 @@ describe("mission management API", () => {
       operationArea: "Area",
       priority: "HIGH",
     }).expect(409);
-    for (const role of ["observer", "admin"])
-      await post(role, `/api/missions/${created.body.data.id}/waypoints`, {
-        name: "Denied",
-        action: "NAVIGATE",
-        lat: 22,
-        lng: 73,
-        altitude: 40,
-      }).expect(403);
+    await post("admin", `/api/missions/${created.body.data.id}/waypoints`, {
+      name: "Denied",
+      action: "NAVIGATE",
+      lat: 22,
+      lng: 73,
+      altitude: 40,
+    }).expect(403);
     await post("operator", `/api/missions/${created.body.data.id}/waypoints`, {
       name: "Invalid",
       action: "NAVIGATE",

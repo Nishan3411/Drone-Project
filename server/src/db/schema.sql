@@ -3,13 +3,13 @@ CREATE TABLE IF NOT EXISTS users (
   email VARCHAR(255) NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
   display_name VARCHAR(120) NOT NULL,
-  role ENUM('unassigned','observer','operator','commander','admin') NOT NULL DEFAULT 'unassigned',
+  role ENUM('unassigned','operator','commander','admin') NOT NULL DEFAULT 'unassigned',
   status ENUM('PENDING_EMAIL_VERIFICATION','EMAIL_VERIFIED','ACTIVE','SUSPENDED','DISABLED','LOCKED') NOT NULL DEFAULT 'PENDING_EMAIL_VERIFICATION',
   last_login_at DATETIME(3),
   email_verified_at DATETIME(3),
   must_change_password BOOLEAN NOT NULL DEFAULT TRUE,
   created_by CHAR(36),
-  requested_role ENUM('observer','operator','commander'),
+  requested_role ENUM('operator','commander'),
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
 );
@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 CREATE TABLE IF NOT EXISTS audit_events (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id CHAR(36),
+  -- 'observer' was removed as a role; it stays here so older history keeps its record.
   role ENUM('unassigned','observer','operator','commander','admin'),
   action VARCHAR(80) NOT NULL,
   mission_id VARCHAR(64),

@@ -505,8 +505,8 @@ export class MySqlRescueWorkflowRepository {
       );
       const mission = rows[0];
       if (!mission) throw new Error("SUPPLY_MISSION_NOT_FOUND");
-      assertTransition(mission.status, to);
       const now = new Date();
+      assertTransition(mission.status, to, mission.authorizationExpiresAt, now);
       // Authorization gates launching the delivery; once dispatched, the flight may outlast it.
       if (to === "DISPATCHED" && mission.authorizationExpiresAt)
         assertAuthorizationValid(mission.authorizationExpiresAt, now);

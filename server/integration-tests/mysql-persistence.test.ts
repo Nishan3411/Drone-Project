@@ -99,14 +99,14 @@ describe("MySQL persistence integration", () => {
     await request(app)
       .patch(`/api/admin/users/${createdId}`)
       .set("authorization", authorization)
-      .send({ role: "observer", status: "ACTIVE" })
+      .send({ role: "operator", status: "ACTIVE" })
       .expect(200);
     const userLogin = await request(app)
       .post("/api/auth/login")
       .send({ email: emailFlowAddress, password: "InitialPass!2026" })
       .expect(200);
     expect(userLogin.body.data.user).toEqual(
-      expect.objectContaining({ role: "observer", mustChangePassword: true }),
+      expect.objectContaining({ role: "operator", mustChangePassword: true }),
     );
   });
 

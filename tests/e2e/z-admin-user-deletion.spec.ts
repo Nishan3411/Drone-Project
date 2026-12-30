@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { io } from "socket.io-client";
 
+// Named to run last: it deletes the demo commander, which the other tests sign in with.
 const apiBaseUrl = "http://127.0.0.1:4100/api";
 
 test("administrator confirms permanent deletion and another admin updates by Socket.IO", async ({
@@ -35,9 +36,9 @@ test("administrator confirms permanent deletion and another admin updates by Soc
     operatorSocket.once("connect", resolve);
     operatorSocket.once("connect_error", reject);
   });
-  const suspended = await request.patch(`${apiBaseUrl}/admin/users/OBS-101`, {
+  const suspended = await request.patch(`${apiBaseUrl}/admin/users/CMD-201`, {
     headers,
-    data: { role: "observer", status: "SUSPENDED" },
+    data: { role: "commander", status: "SUSPENDED" },
   });
   expect(suspended.ok()).toBeTruthy();
 
@@ -53,11 +54,11 @@ test("administrator confirms permanent deletion and another admin updates by Soc
   const secondAdmin = await secondContext.newPage();
   await secondAdmin.goto("/admin");
   await secondAdmin.getByRole("button", { name: "SUSPENDED", exact: true }).click();
-  const secondAdminRow = secondAdmin.getByRole("row", { name: /Anita Observer/ });
+  const secondAdminRow = secondAdmin.getByRole("row", { name: /commander@aegis\.local/ });
   await expect(secondAdminRow).toBeVisible();
   await page.goto("/admin");
   await page.getByRole("button", { name: "SUSPENDED", exact: true }).click();
-  const row = page.getByRole("row", { name: /Anita Observer/ });
+  const row = page.getByRole("row", { name: /commander@aegis\.local/ });
   await expect(row).toBeVisible();
   await row.getByRole("button", { name: "Delete User" }).click();
 
@@ -77,7 +78,7 @@ test("administrator confirms permanent deletion and another admin updates by Soc
   const users = await request.get(`${apiBaseUrl}/admin/users`, { headers });
   expect(users.ok()).toBeTruthy();
   expect(((await users.json()) as { data: Array<{ id: string }> }).data).not.toContainEqual(
-    expect.objectContaining({ id: "OBS-101" }),
+    expect.objectContaining({ id: "CMD-201" }),
   );
   await secondContext.close();
   operatorSocket.disconnect();

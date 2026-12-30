@@ -29,7 +29,7 @@ const seedAlert = (id = "ALR-LIFECYCLE") => {
 describe("alert lifecycle", () => {
   const tokens: Record<string, string> = {};
   beforeAll(async () => {
-    for (const role of ["operator", "commander", "observer", "admin"]) {
+    for (const role of ["operator", "commander", "admin"]) {
       const response = await supertest(app)
         .post("/api/auth/login")
         .send({ email: `${role}@aegis.local`, password: "AegisDemo!2026" });
@@ -90,20 +90,21 @@ describe("alert lifecycle", () => {
   });
 
   it("enforces operational RBAC", async () => {
-    for (const role of ["observer", "admin"]) {
-      seedAlert(`ALR-${role}`);
-      await post(role, `/api/alerts/ALR-${role}/acknowledge`).expect(403);
-      await post(role, `/api/alerts/ALR-${role}/assign`, { operatorId: "OPS-114" }).expect(403);
-      await post(role, `/api/alerts/ALR-${role}/resolve`, {
-        resolutionNote: "This request must always be denied.",
-      }).expect(403);
-    }
+    seedAlert();
+    await post("admin", "/api/alerts/ALR-LIFECYCLE/acknowledge").expect(403);
+    await post("admin", "/api/alerts/ALR-LIFECYCLE/assign", { operatorId: "OPS-114" }).expect(403);
+    await post("admin", "/api/alerts/ALR-LIFECYCLE/resolve", {
+      resolutionNote: "This request must always be denied.",
+    }).expect(403);
+    await post("operator", "/api/alerts/ALR-LIFECYCLE/assign", { operatorId: "OPS-114" }).expect(
+      403,
+    );
   });
 
   it("rejects illegal assignment targets and unrelated operators", async () => {
     seedAlert();
     await post("commander", "/api/alerts/ALR-LIFECYCLE/acknowledge").expect(200);
-    await post("commander", "/api/alerts/ALR-LIFECYCLE/assign", { operatorId: "OBS-101" }).expect(
+    await post("commander", "/api/alerts/ALR-LIFECYCLE/assign", { operatorId: "ADM-001" }).expect(
       409,
     );
     await post("commander", "/api/alerts/ALR-LIFECYCLE/assign", { operatorId: "MISSING" }).expect(

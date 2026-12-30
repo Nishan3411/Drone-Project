@@ -3,7 +3,7 @@ declare global {
     interface Request {
       actor?: {
         id: string;
-        role: "unassigned" | "operator" | "commander" | "observer" | "admin";
+        role: "unassigned" | "operator" | "commander" | "admin";
         sid: string;
       };
     }

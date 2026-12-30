@@ -42,19 +42,18 @@ describe("authentication and RBAC", () => {
     await supertest(app).get("/api/missions").set("Authorization", `Bearer ${token}`).expect(401);
   });
 
-  it("enforces observer, operator, commander and administrator permissions", async () => {
-    const observer = (await login("observer@aegis.local")).body.data.token as string;
+  it("enforces operator, commander and administrator permissions", async () => {
     const operator = (await login("operator@aegis.local")).body.data.token as string;
     const commander = (await login("commander@aegis.local")).body.data.token as string;
     const admin = (await login("admin@aegis.local")).body.data.token as string;
     await supertest(app)
       .post("/api/rescue-detections/DET-X/verify")
-      .set("Authorization", `Bearer ${observer}`)
+      .set("Authorization", `Bearer ${admin}`)
       .send({ decision: "false_detection" })
       .expect(403);
     await supertest(app)
       .post("/api/rescue-supply-missions")
-      .set("Authorization", `Bearer ${observer}`)
+      .set("Authorization", `Bearer ${admin}`)
       .send({})
       .expect(403);
     await supertest(app)
@@ -76,6 +75,17 @@ describe("authentication and RBAC", () => {
       .set("Authorization", `Bearer ${admin}`)
       .send({ enabled: true })
       .expect(200);
+  });
+
+  it("has no observer role any more", async () => {
+    const admin = (await login("admin@aegis.local")).body.data.token as string;
+    expect((await login("observer@aegis.local")).status).toBe(401);
+    await supertest(app).post("/api/auth/demo").send({ role: "observer" }).expect(400);
+    await supertest(app)
+      .patch("/api/admin/users/OPS-114")
+      .set("Authorization", `Bearer ${admin}`)
+      .send({ role: "observer", status: "ACTIVE" })
+      .expect(400);
   });
 
   it("authenticates socket handshakes and rejects missing tokens", async () => {
@@ -122,24 +132,24 @@ describe("authentication and RBAC", () => {
 
   it("explains a suspended account only to someone who knows its password", async () => {
     const admin = (await login("admin@aegis.local")).body.data.token as string;
-    const observer = (await login("observer@aegis.local")).body.data.token as string;
+    const operator = (await login("operator@aegis.local")).body.data.token as string;
     const setStatus = (status: string) =>
       supertest(app)
-        .patch("/api/admin/users/OBS-101")
+        .patch("/api/admin/users/OPS-114")
         .set("Authorization", `Bearer ${admin}`)
-        .send({ role: "observer", status })
+        .send({ role: "operator", status })
         .expect(200);
     await setStatus("SUSPENDED");
     // The session that was already open ends at once.
     await supertest(app)
       .get("/api/missions")
-      .set("Authorization", `Bearer ${observer}`)
+      .set("Authorization", `Bearer ${operator}`)
       .expect(401);
-    const right = await login("observer@aegis.local");
+    const right = await login("operator@aegis.local");
     expect(right.status).toBe(403);
     expect(right.body.error.code).toBe("ACCOUNT_SUSPENDED");
-    expect((await login("observer@aegis.local", "WrongPassword!2026")).status).toBe(401);
+    expect((await login("operator@aegis.local", "WrongPassword!2026")).status).toBe(401);
     await setStatus("ACTIVE");
-    expect((await login("observer@aegis.local")).status).toBe(200);
+    expect((await login("operator@aegis.local")).status).toBe(200);
   });
 });

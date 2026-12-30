@@ -62,7 +62,7 @@ export class MySqlAuthRepository {
     passwordHash: string;
     /** The administrator who made the account; absent when the person signed up themselves. */
     createdBy?: string;
-    requestedRole?: "observer" | "operator" | "commander";
+    requestedRole?: "operator" | "commander";
   }) {
     await this.pool.execute(
       `INSERT INTO users (id,email,password_hash,display_name,role,status,must_change_password,created_by,requested_role)
@@ -400,7 +400,7 @@ export class MySqlAuthRepository {
     }
   }
 
-  async activateWithRole(id: string, role: "observer" | "operator" | "commander") {
+  async activateWithRole(id: string, role: "operator" | "commander") {
     const [result] = await this.pool.execute<import("mysql2/promise").ResultSetHeader>(
       "UPDATE users SET role=?,status='ACTIVE' WHERE id=? AND email_verified_at IS NOT NULL AND status IN ('EMAIL_VERIFIED','SUSPENDED','DISABLED')",
       [role, id],

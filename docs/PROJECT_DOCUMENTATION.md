@@ -13,7 +13,7 @@
 
 AeroGuard is a disaster-response coordination platform designed to help rescue teams detect people and animals, verify potential rescue targets, create alerts, plan response missions, validate routes, authorize emergency supplies, monitor simulated drone flights, and preserve a complete operational history.
 
-The system uses browser-based artificial intelligence to analyze webcam frames, images, and videos. AI results do not automatically trigger rescue actions. An authorized human operator must verify each detection before the platform creates a rescue alert. Commanders control mission authorization and supply dispatch, while observers receive read-only operational access and administrators manage users and monitor system activity.
+The system uses browser-based artificial intelligence to analyze webcam frames, images, and videos. AI results do not automatically trigger rescue actions. An authorized human operator must verify each detection before the platform creates a rescue alert. Commanders control mission authorization and supply dispatch, while administrators manage users and monitor system activity.
 
 The current implementation is a complete SIH software prototype. Drone telemetry, flight, geofencing, and payload release are provided by an application-level simulator. The platform is architected with provider boundaries so physical drone and payload systems can be integrated later without replacing the user interface, mission logic, safety controls, or database.
 
@@ -81,15 +81,7 @@ REST and MySQL remain authoritative. Socket.IO delivers real-time notifications 
 
 ## 5. Users and roles
 
-### 5.1 Observer
-
-- Views permitted operational information.
-- Cannot verify detections.
-- Cannot change alerts or missions.
-- Cannot authorize or dispatch payloads.
-- Cannot manage users.
-
-### 5.2 Operator
+### 5.1 Operator
 
 - Reviews AI detections.
 - Marks detections as confirmed, false, or needing inspection.
@@ -97,14 +89,14 @@ REST and MySQL remain authoritative. Socket.IO delivers real-time notifications 
 - Creates response missions and plans routes.
 - Cannot provide final commander authorization.
 
-### 5.3 Commander
+### 5.2 Commander
 
 - Has operational visibility and operator capabilities where permitted.
 - Assigns missions and authorizes safety-sensitive operations.
 - Authorizes and dispatches supply missions.
 - Can reset deterministic demo scenarios.
 
-### 5.4 Administrator
+### 5.3 Administrator
 
 - Uses a separate administration dashboard.
 - Creates users and monitors verification status.
@@ -510,7 +502,7 @@ git diff --check
 - Provider interfaces separate software demonstration from future physical hardware.
 - Simulator telemetry and acknowledgements originate from the provider, not the browser.
 - MySQL and event history preserve operational state through restarts.
-- Backend RBAC prevents administrators or observers from bypassing safety roles.
+- Backend RBAC prevents administrators from bypassing safety roles.
 - Destructive user deletion is transactional, audited, and retention-aware.
 - Demo, simulator, and live modes have explicit safety labels and startup constraints.
 

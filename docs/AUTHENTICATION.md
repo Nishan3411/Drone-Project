@@ -59,7 +59,7 @@ The test provider makes no network request and captures messages only in process
 4. Confirm the email arrives, including Spam and Promotions folders.
 5. Open the single-use verification link.
 6. Confirm the administrator dashboard updates to `EMAIL_VERIFIED` without a refresh.
-7. Assign Observer, Operator, or Commander.
+7. Assign Operator or Commander.
 8. Sign in as the user and complete the required password change.
 
 Provider acceptance is recorded as `VERIFICATION_EMAIL_SENT`; it does not by itself prove inbox placement. A delivery failure retains the pending account, removes the unusable challenge, records `VERIFICATION_EMAIL_SEND_FAILED`, and permits a rate-limited retry.
@@ -67,7 +67,7 @@ Provider acceptance is recorded as `VERIFICATION_EMAIL_SENT`; it does not by its
 ## Routes
 
 - `/admin`: administrator-only user management, audit, health, and read-only monitoring.
-- `/dashboard`: shared operations experience for observer, operator, and commander.
+- `/dashboard`: shared operations experience for operator and commander.
 - `/verify-email`: consumes the secure verification link for a new account.
 - `/change-password`: mandatory initial-password replacement.
 

@@ -139,18 +139,18 @@ describe("accounts", () => {
 
   it("blocks password guessing without counting successful sign-ins", async () => {
     for (let index = 0; index < 12; index++)
-      expect((await signIn("AegisDemo!2026", "observer@aegis.local")).status).toBe(200);
+      expect((await signIn("AegisDemo!2026", "operator@aegis.local")).status).toBe(200);
     let blocked;
     for (let index = 0; index < 11; index++) blocked = await signIn("WrongPass!2026");
     expect(blocked!.status).toBe(429);
     expect(blocked!.body.error.code).toBe("TOO_MANY_ATTEMPTS");
-  });
+  }, 20_000);
 
   it("stops administrators from locking themselves out", async () => {
     const response = await request(app)
       .patch("/api/admin/users/ADM-001")
       .set("authorization", `Bearer ${admin}`)
-      .send({ role: "observer", status: "SUSPENDED" });
+      .send({ role: "operator", status: "SUSPENDED" });
     expect(response.body.error.code).toBe("SELF_CHANGE_NOT_ALLOWED");
   });
 });

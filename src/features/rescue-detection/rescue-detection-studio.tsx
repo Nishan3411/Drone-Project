@@ -1150,7 +1150,7 @@ export function RescueDetectionStudio() {
                     )}
                   </div>
 
-                  {!decided && user?.role !== "observer" && (
+                  {!decided && (
                     <div className="space-y-2">
                       {isPerson && !detection.needsReview && (
                         <Button
