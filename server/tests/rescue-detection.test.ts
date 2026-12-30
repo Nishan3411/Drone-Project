@@ -99,6 +99,25 @@ describe("rescue detection", () => {
       .expect(404);
   });
 
+  it("gives people from separate scans different rescue numbers, though each scan starts at 01", async () => {
+    const ids: string[] = [];
+    for (const id of ["DET-SCAN-A", "DET-SCAN-B"]) {
+      await request(app).post("/api/rescue-detections").send(input("person", id)).expect(201);
+      const saved = await request(app)
+        .post(`/api/rescue-detections/${id}/verify`)
+        .send({ decision: "confirmed_person", location: input().location })
+        .expect(200);
+      ids.push(saved.body.data.detection.rescueId);
+    }
+    expect(ids).toEqual(["RESCUE-01", "RESCUE-02"]);
+    const listed = await request(app).get("/api/missions/AG-2026-042/rescue-targets").expect(200);
+    expect(
+      Object.fromEntries(
+        listed.body.data.map((t: { detectionId: string; id: string }) => [t.detectionId, t.id]),
+      ),
+    ).toEqual({ "DET-SCAN-A": "RESCUE-01", "DET-SCAN-B": "RESCUE-02" });
+  });
+
   it("requires written reasons for low-confidence confirmation and authorization", async () => {
     const low = input("person", "DET-LOW");
     low.detection.confidence = 0.42;

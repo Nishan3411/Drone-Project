@@ -89,6 +89,8 @@ export function MapCanvas({
   const [satellite, setSatellite] = useState<SatelliteStatus>(satelliteSource ? "loading" : "off");
   const [credit, setCredit] = useState("");
   const initialCenter = useRef(center);
+  /** Without internet the photos can fail before anything below is listening. */
+  const failedEarly = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -103,6 +105,7 @@ export function MapCanvas({
       ]);
       if (cancelled || !containerRef.current) return;
       const lib = loaded.default as unknown as typeof MapLibre;
+      failedEarly.current = false;
       map = new lib.Map({
         container: containerRef.current,
         style: {
@@ -122,8 +125,9 @@ export function MapCanvas({
       });
       const instance = map;
       instance.on("error", (event) => {
-        if ((event as { sourceId?: string }).sourceId !== "satellite")
-          console.warn("Map:", event.error?.message);
+        if (removedMaps.has(instance)) return;
+        if ((event as { sourceId?: string }).sourceId === "satellite") failedEarly.current = true;
+        else console.warn("Map:", event.error?.message);
       });
       await instance.once("load");
       if (cancelled) return;
@@ -192,6 +196,7 @@ export function MapCanvas({
       if (failures >= 4 || !map.getSource<MapLibre.RasterTileSource>("satellite")?.tiles)
         setSatellite("failed");
     };
+    if (failedEarly.current) onError({ sourceId: "satellite" });
     const retry = () => {
       failures = 0;
       setSatellite("loading");
@@ -397,5 +402,47 @@ export function MapLine({
     }
   }, [casing, color, dashKey, fill, id, map, opacity, palette.casing, width]);
 
+  return null;
+}
+
+/** Many patches of ground in one colour, given as closed rings of [lng, lat]. */
+export function MapPatches({
+  id,
+  rings,
+  color,
+  opacity,
+}: {
+  id: string;
+  rings: readonly [number, number][][];
+  color: string;
+  opacity: number;
+}) {
+  const { map } = useMap();
+  useEffect(() => {
+    map.addSource(id, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({
+      id: `${id}-fill`,
+      type: "fill",
+      source: id,
+      // Smoothed edges would show as seams between touching patches.
+      paint: { "fill-antialias": false },
+    });
+    return () => {
+      if (removedMaps.has(map)) return;
+      map.removeLayer(`${id}-fill`);
+      map.removeSource(id);
+    };
+  }, [id, map]);
+  useEffect(() => {
+    map.getSource<MapLibre.GeoJSONSource>(id)?.setData({
+      type: "Feature",
+      properties: {},
+      geometry: { type: "MultiPolygon", coordinates: rings.map((ring) => [ring]) },
+    });
+  }, [id, map, rings]);
+  useEffect(() => {
+    map.setPaintProperty(`${id}-fill`, "fill-color", color);
+    map.setPaintProperty(`${id}-fill`, "fill-opacity", opacity);
+  }, [color, id, map, opacity]);
   return null;
 }

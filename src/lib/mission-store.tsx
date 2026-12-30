@@ -24,8 +24,15 @@ import { runtimeConfig } from "@/config/runtime";
 import { markWaypoints } from "@/domain/telemetry/flight-route";
 import { calculateBatteryEstimate } from "@/domain/telemetry/battery-model";
 import { selectSelectedTarget } from "@/domain/mission/selectors";
+import type { DemoTick } from "@/providers/contracts/mission-data-provider";
 import { getMissionDataProvider } from "@/providers/mission-data-source";
 import { mockMissionResources } from "@/providers/mock/mock-mission-resources";
+import {
+  startAreaSearch as beginAreaSearch,
+  type AreaSearch,
+} from "@/providers/mock/area-search-flight";
+import { rescueIdFor } from "@/shared/rescue-id";
+import { readOperatorSettings } from "@/lib/operator-settings";
 import { DEMO_CONNECTION_STATUS, type ConnectionStatus } from "@/types/connection";
 import { connectMissionSocket } from "@/services/socket/mission-socket";
 import { resetDemoRandom } from "@/providers/mock/demo-random";
@@ -87,6 +94,8 @@ const INITIAL_TELEMETRY: Telemetry = {
 };
 /** The demo opens mid-flight: just past the second waypoint, heading for the third. */
 const INITIAL_LEG = 3;
+/** Metres. High enough to see a wide strip, below the 120 m legal limit for drones in India. */
+const AREA_SEARCH_ALTITUDE = 100;
 const UNAVAILABLE_TELEMETRY: Telemetry = Object.fromEntries(
   Object.keys(INITIAL_TELEMETRY).map((key) => [key, 0]),
 ) as unknown as Telemetry;
@@ -123,6 +132,8 @@ interface MissionContextValue {
     assessment?: NeedsAssessment,
     /** Small JPEG data URL of the person, cropped from the drone frame. */
     photo?: string,
+    /** The number the server gave this person. */
+    assignedId?: string,
   ) => string;
   createRescueSupplyMission: (
     targetId: string,
@@ -148,6 +159,11 @@ interface MissionContextValue {
   utcTime: string;
   /** Index of the waypoint the scout is flying to. */
   scoutLeg: number;
+  /** The whole-area search, or null while the scout flies its usual route (demo mode only). */
+  areaSearch: AreaSearch | null;
+  startAreaSearch: () => void;
+  /** Back to the usual route. Only from the ground, so the scout never cuts across the area. */
+  endAreaSearch: () => void;
   connections: ConnectionStatus;
 }
 
@@ -226,7 +242,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   const [telemetry, setTelemetry] = useState<Telemetry>(
     configuredDemo ? INITIAL_TELEMETRY : UNAVAILABLE_TELEMETRY,
   );
-  const [missionState, setMissionState] = useState<MissionState>(
+  const [missionState, applyMissionState] = useState<MissionState>(
     configuredDemo ? "ACTIVE" : "IDLE",
   );
   const [detections, setDetections] = useState<Detection[]>(
@@ -244,6 +260,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   const [socketConnected, setSocketConnected] = useState(false);
   const [utcTime, setUtcTime] = useState("--:--:--");
   const [scoutLeg, setScoutLeg] = useState(INITIAL_LEG);
+  const [areaSearch, setAreaSearch] = useState<AreaSearch | null>(null);
   const [rescueTimeline, setRescueTimeline] = useState<
     { t: string; label: string; detail: string }[]
   >([]);
@@ -251,11 +268,46 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   const [fleet, setFleet] = useState<FleetState | null>(null);
   const rescueSessionReady = useRef(false);
   const alertSeq = useRef(2042);
-  const demoSnapshot = useRef({
+  const demoSnapshot = useRef<DemoTick>({
     telemetry: INITIAL_TELEMETRY,
     detections: [...resources.initialDetections],
     leg: INITIAL_LEG,
+    search: null,
   });
+  const targetsRef = useRef(verifiedRescueTargets);
+  targetsRef.current = verifiedRescueTargets;
+
+  const clearAreaSearch = useCallback(() => {
+    // It is standing at base, so the usual route starts from its first waypoint.
+    demoSnapshot.current = { ...demoSnapshot.current, search: null, leg: 1 };
+    setAreaSearch(null);
+    setScoutLeg(1);
+  }, []);
+  const setMissionState = useCallback(
+    (state: MissionState) => {
+      // Taking off again after a finished search means going back to the usual route.
+      if (state === "ACTIVE" && demoSnapshot.current.search?.phase === "DONE") clearAreaSearch();
+      applyMissionState(state);
+    },
+    [clearAreaSearch],
+  );
+  const startAreaSearch = useCallback(() => {
+    const search = beginAreaSearch(demoSnapshot.current.telemetry, {
+      home: resources.home,
+      area: resources.geofence,
+      noFlyZone: resources.noFlyZone,
+      altitude: Math.min(AREA_SEARCH_ALTITUDE, readOperatorSettings().maxAltitude),
+    });
+    demoSnapshot.current = { ...demoSnapshot.current, search };
+    setAreaSearch(search);
+    applyMissionState("ACTIVE");
+  }, []);
+  const endAreaSearch = useCallback(() => {
+    const phase = demoSnapshot.current.search?.phase;
+    if (phase !== "AT_BASE" && phase !== "DONE") return;
+    clearAreaSearch();
+    applyMissionState("ACTIVE");
+  }, [clearAreaSearch]);
 
   useEffect(() => {
     if (!demoMode) {
@@ -324,6 +376,8 @@ export function MissionProvider({ children }: { children: ReactNode }) {
       setTelemetry(next.telemetry);
       setDetections(next.detections);
       setScoutLeg(next.leg);
+      setAreaSearch(next.search);
+      if (next.search?.phase === "DONE") applyMissionState("IDLE");
     }, runtimeConfig.telemetryIntervalMs);
     return () => clearInterval(t);
   }, [demoMode, missionState]);
@@ -423,8 +477,16 @@ export function MissionProvider({ children }: { children: ReactNode }) {
       location: RescueLocation,
       assessment?: NeedsAssessment,
       photo?: string,
+      assignedId?: string,
     ) => {
-      const targetId = `RESCUE-${detection.trackId.replace(/\D/g, "") || "01"}`;
+      const known = targetsRef.current;
+      const targetId =
+        assignedId ??
+        known.find((item) => item.detectionId === detection.detectionId)?.id ??
+        rescueIdFor(
+          detection.trackId,
+          known.map((item) => item.id),
+        );
       const target: VerifiedRescueTarget = {
         id: targetId,
         detectionId: detection.detectionId,
@@ -443,9 +505,11 @@ export function MissionProvider({ children }: { children: ReactNode }) {
         ...(photo ? { photo } : {}),
       };
       setVerifiedRescueTargets((current) => {
-        const existing = current.some((item) => item.id === target.id);
+        const existing = current.some((item) => item.detectionId === target.detectionId);
         return existing
-          ? current.map((item) => (item.id === target.id ? { ...item, ...target } : item))
+          ? current.map((item) =>
+              item.detectionId === target.detectionId ? { ...item, ...target } : item,
+            )
           : [target, ...current];
       });
       pushAlert({
@@ -605,7 +669,7 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     const targets = targetRecords.map(normalizeRescueTarget);
     setVerifiedRescueTargets((current) =>
       targets.map((remote) => {
-        const local = current.find((item) => item.id === remote.id);
+        const local = current.find((item) => item.detectionId === remote.detectionId);
         // The needs assessment and snapshot are made in this browser; keep them across server
         // refreshes (live mode does not store them on the server).
         const withAssessment = {
@@ -684,27 +748,28 @@ export function MissionProvider({ children }: { children: ReactNode }) {
   const resetDemo = useCallback(async () => {
     await apiRequest("/demo/reset", { method: "POST" });
     resetDemoRandom();
-    // The server forgot every rescue; so must this screen. Rescue IDs come from the tracker and
-    // restart at RESCUE-01 each scan, so a stale entry would otherwise merge into a new person.
+    // The server forgot every rescue; so must this screen.
     setVerifiedRescueTargets([]);
     setRescueTimeline([]);
     void fleetService
       .get()
       .then(setFleet)
       .catch(() => undefined);
-    const snapshot = {
+    const snapshot: DemoTick = {
       telemetry: INITIAL_TELEMETRY,
       detections: [...resources.initialDetections],
       leg: INITIAL_LEG,
+      search: null,
     };
     demoSnapshot.current = snapshot;
     alertSeq.current = 2042;
     setTelemetry(snapshot.telemetry);
     setDetections(snapshot.detections);
     setScoutLeg(snapshot.leg);
+    setAreaSearch(null);
     setAlerts([...resources.initialAlerts]);
     setPayloads([...resources.payloads]);
-    setMissionState("ACTIVE");
+    applyMissionState("ACTIVE");
     setSelectedTargetId("TGT-0842");
     setAuthStageIndex(3);
     setCloudConnected(true);
@@ -760,7 +825,16 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     [detections, selectedTargetId],
   );
 
-  const waypoints = useMemo(() => markWaypoints(resources.waypoints, scoutLeg), [scoutLeg]);
+  const searchRoute = areaSearch?.plan.route;
+  const leg = !areaSearch
+    ? scoutLeg
+    : areaSearch.phase === "DONE"
+      ? areaSearch.plan.route.length
+      : areaSearch.leg;
+  const waypoints = useMemo(
+    () => markWaypoints(searchRoute ?? resources.waypoints, leg),
+    [leg, searchRoute],
+  );
 
   const value: MissionContextValue = {
     sourceMode: runtimeConfig.defaultDataMode,
@@ -806,6 +880,9 @@ export function MissionProvider({ children }: { children: ReactNode }) {
     setCloudConnected,
     utcTime,
     scoutLeg,
+    areaSearch,
+    startAreaSearch,
+    endAreaSearch,
     connections: demoMode
       ? {
           ...DEMO_CONNECTION_STATUS,

@@ -1,4 +1,5 @@
 import type { MissionState } from "@/lib/mission-types";
+import { searchedPercent, type AreaSearch } from "@/providers/mock/area-search-flight";
 import { COURIER_PHASE_LABEL, formatEta, type FleetSnapshot } from "@/services/api/fleet-service";
 
 type Courier = FleetSnapshot["courier"];
@@ -23,8 +24,37 @@ export const MISSION_STATE_TONE: Record<MissionState, "neutral" | "warning" | "c
   ABORTED: "critical",
 };
 
+/** The scout's state, which during a whole-area search includes standing at base. */
+export function scoutStateLabel(missionState: MissionState, search: AreaSearch | null) {
+  return search?.phase === "AT_BASE" || search?.phase === "DONE"
+    ? MISSION_STATE_LABEL.IDLE
+    : MISSION_STATE_LABEL[missionState];
+}
+
+/** What the scout is doing in a whole-area search. */
+export function areaSearchPhase(search: AreaSearch, missionState: MissionState) {
+  if (search.phase === "DONE") return "Search complete, scout back at base";
+  if (search.phase === "AT_BASE")
+    return missionState === "ACTIVE" ? "Changing the battery at base" : "Waiting at base";
+  if (missionState !== "ACTIVE" && missionState !== "RTH") return MISSION_STATE_LABEL[missionState];
+  if (search.phase === "TO_BASE") {
+    if (missionState === "RTH") return "Returning to base";
+    return search.resumeAt
+      ? "Going back for a fresh battery"
+      : "All lanes flown, returning to base";
+  }
+  if (search.phase === "TO_AREA")
+    return search.flights > 1 ? "Flying back to where it stopped" : "Flying to the first lane";
+  return "Searching";
+}
+
 /** One line on what the scout is doing, given how many people still wait for help. */
-export function scoutHeadline(missionState: MissionState, waiting: number) {
+export function scoutHeadline(
+  missionState: MissionState,
+  waiting: number,
+  search: AreaSearch | null = null,
+) {
+  if (search) return `${areaSearchPhase(search, missionState)} · ${searchedPercent(search)}% seen`;
   const people = `${waiting} ${waiting === 1 ? "person" : "people"}`;
   switch (missionState) {
     case "ACTIVE":

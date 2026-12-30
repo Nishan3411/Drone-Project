@@ -691,11 +691,19 @@ export function RescueDetectionStudio() {
         ? cropPerson(media, { width: canvas.width, height: canvas.height }, detection.bbox)
         : undefined;
     if (photo) setPhotos((current) => new Map(current).set(detection.detectionId, photo));
+    let rescueId: string | undefined;
     try {
-      await rescueDetectionService.verify(detection.detectionId, decision, location, reason, {
-        snapshot: photo,
-        assessment: decision === "confirmed_person" ? assessment : undefined,
-      });
+      const saved = await rescueDetectionService.verify(
+        detection.detectionId,
+        decision,
+        location,
+        reason,
+        {
+          snapshot: photo,
+          assessment: decision === "confirmed_person" ? assessment : undefined,
+        },
+      );
+      rescueId = saved.data.detection.rescueId;
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
         // The server refused (e.g. missing justification): do not pretend it was confirmed.
@@ -705,7 +713,7 @@ export function RescueDetectionStudio() {
       setError("Backend unavailable. Decision is shown locally but was not persisted.");
     }
     if (decision === "confirmed_person" && detection.objectType === "person") {
-      const targetId = confirmRescueTarget(detection, location, assessment, photo);
+      const targetId = confirmRescueTarget(detection, location, assessment, photo, rescueId);
       setConfirmedTargetIds((ids) => (ids.includes(targetId) ? ids : [...ids, targetId]));
       return targetId;
     }

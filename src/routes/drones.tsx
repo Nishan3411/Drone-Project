@@ -5,13 +5,13 @@ import type { LucideIcon } from "lucide-react";
 import { ArrowRight, Map as MapIcon, Package, ScanEye, ScanSearch, Warehouse } from "lucide-react";
 import { BatteryPrediction } from "@/components/aegis/battery-prediction";
 import {
-  MISSION_STATE_LABEL,
   MISSION_STATE_TONE,
   bayWeightKg,
   courierDetail,
   kitsInBay,
   nextCourierStop,
   scoutHeadline,
+  scoutStateLabel,
 } from "@/components/aegis/drone-status";
 import { ScoutCamera } from "@/components/aegis/live-drone-feed";
 import { ConnectionStatus, MissionControls } from "@/components/aegis/mission-controls";
@@ -36,6 +36,7 @@ import { openRescueTargets } from "@/domain/mission/rescue-workflow";
 import { DEMO_CLIP } from "@/lib/demo-footage";
 import { distanceMeters } from "@/lib/geo";
 import { useMission } from "@/lib/mission-store";
+import { AREA_SEARCH_TIME_SCALE } from "@/providers/mock/area-search-flight";
 import type { VerifiedRescueTarget } from "@/lib/mission-types";
 import { cn } from "@/lib/utils";
 import {
@@ -262,10 +263,12 @@ function ScoutDetails() {
 }
 
 function ScoutCard({ highlighted }: { highlighted: boolean }) {
-  const { fleet, drone, telemetry, verifiedRescueTargets, missionState, demoMode } = useMission();
+  const { fleet, drone, telemetry, verifiedRescueTargets, missionState, demoMode, areaSearch } =
+    useMission();
   const people = useMemo(() => peopleInOrder(verifiedRescueTargets).all, [verifiedRescueTargets]);
   const waiting = openRescueTargets(verifiedRescueTargets).length;
-  const flying = missionState === "ACTIVE";
+  const flying =
+    missionState === "ACTIVE" && areaSearch?.phase !== "AT_BASE" && areaSearch?.phase !== "DONE";
 
   return (
     <section
@@ -283,15 +286,17 @@ function ScoutCard({ highlighted }: { highlighted: boolean }) {
             <span className="num">{fleet?.available ? fleet.scout.id : drone.id}</span>
           </div>
           <h2 id="scout-title" className="text-lg font-semibold leading-snug">
-            {scoutHeadline(missionState, waiting)}
+            {scoutHeadline(missionState, waiting, areaSearch)}
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
             Flies over the flood with a camera. The AI spots people in its video and turns each one
             into a GPS position.
+            {areaSearch &&
+              ` This drone is simulated: its search plays ${AREA_SEARCH_TIME_SCALE}× faster.`}
           </p>
         </div>
         <StatusBadge tone={MISSION_STATE_TONE[missionState]} pulse={flying}>
-          <span>{MISSION_STATE_LABEL[missionState]}</span>
+          <span>{scoutStateLabel(missionState, areaSearch)}</span>
         </StatusBadge>
       </header>
 

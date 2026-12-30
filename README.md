@@ -41,7 +41,7 @@ sign in with a demo account. They all use the password `AegisDemo!2026`:
 | Drones          | Each drone in detail: camera, battery, kit bay, route and deliveries |
 | AI detection    | Scan video, a photo or a live camera for people, then confirm them   |
 | Rescue board    | Every rescue by stage, with approval and dispatch                    |
-| Map & missions  | 3D flight view and the mission planner                               |
+| Map & missions  | 3D flight view, whole-area search and the mission planner            |
 | History         | The record of finished rescues                                       |
 | Analytics       | Rescue times, AI confidence and needs                                |
 | Responder phone | Phone screen that guides a ground team to a person                   |

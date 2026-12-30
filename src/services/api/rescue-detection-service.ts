@@ -18,7 +18,7 @@ export const rescueDetectionService = {
     /** Snapshot of the confirmed person and the AI's needs assessment, shown to responders. */
     extras?: { snapshot?: string | undefined; assessment?: NeedsAssessment | undefined },
   ) {
-    return apiRequest<{ data: { alert?: unknown; detection: unknown } }>(
+    return apiRequest<{ data: { alert?: unknown; detection: { rescueId?: string } } }>(
       `/rescue-detections/${encodeURIComponent(detectionId)}/verify`,
       {
         method: "POST",

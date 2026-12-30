@@ -12,6 +12,7 @@ import { validateRoute } from "../services/geofence";
 import type { Server } from "socket.io";
 import { repositories } from "../repositories";
 import { RESCUE_OBJECT_CLASSES } from "../../../src/shared/rescue-classes";
+import { rescueIdFor } from "../../../src/shared/rescue-id";
 import {
   demoAuthenticationAllowed,
   issueAccessToken,
@@ -1251,6 +1252,14 @@ apiRouter.post(
       Object.assign(detection, {
         ...(snapshot ? { snapshot } : {}),
         ...(assessment ? { assessment } : {}),
+        rescueId:
+          detection.rescueId ??
+          rescueIdFor(
+            String(detection.trackId),
+            demoStore.detections
+              .filter((item) => item.missionId === detection.missionId && item.rescueId)
+              .map((item) => String(item.rescueId)),
+          ),
       });
     Object.assign(detection, {
       status: decision,
@@ -1423,9 +1432,17 @@ const rescueSupplyMissionSchema = z.object({
 apiRouter.get("/missions/:id/rescue-targets", async (req, res) => {
   if (env.DATA_MODE === "live") {
     const targets = await repositories.rescueWorkflow.listTargets(String(req.params.id));
+    // Numbered in the order they were located, so a number stays with its person.
+    const ids = new Map<string, string>();
+    const located = (target: (typeof targets)[number]) =>
+      new Date(target.locationTimestamp ?? 0).getTime();
+    for (const target of [...targets].sort(
+      (a, b) => located(a) - located(b) || a.detectionId.localeCompare(b.detectionId),
+    ))
+      ids.set(target.detectionId, rescueIdFor(target.trackId ?? "", [...ids.values()]));
     return res.json({
       data: targets.map((target) => ({
-        id: `RESCUE-${target.trackId?.replace(/\D/g, "") || "01"}`,
+        id: ids.get(target.detectionId),
         ...target,
         simulatedLocation: Boolean(target.simulatedLocation),
         status: target.supplyStatus ?? "VERIFIED",
@@ -1440,7 +1457,7 @@ apiRouter.get("/missions/:id/rescue-targets", async (req, res) => {
       );
       const trackId = String(detection.trackId);
       return {
-        id: `RESCUE-${trackId.replace(/\D/g, "") || "01"}`,
+        id: String(detection.rescueId ?? rescueIdFor(trackId, [])),
         detectionId: detection.id,
         trackId,
         confidence: Number(detection.confidence) * 100,

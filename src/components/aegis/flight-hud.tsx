@@ -14,6 +14,16 @@ export interface FlightState {
   /** The operator has the sticks. */
   manual: boolean;
   returning: boolean;
+  /** During a whole-area search. */
+  search?:
+    | {
+        phase: string;
+        /** Where it left the lanes; progress counts from there. */
+        resumeAt: { lat: number; lng: number } | null;
+        /** The place it is flying to instead of the next lane. */
+        detour: { label: string; to: { lat: number; lng: number } } | null;
+      }
+    | undefined;
 }
 
 const COMPASS_POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
@@ -22,26 +32,30 @@ const formatDistance = (meters: number) =>
   meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`;
 
 /** Everything the panels show, worked out from the drone's position and its route. */
-function useFlightFigures(scout: Telemetry, route: Waypoint[]) {
+function useFlightFigures(scout: Telemetry, route: Waypoint[], search: FlightState["search"]) {
   return useMemo(() => {
     const marked = route.findIndex((w) => w.status === "CURRENT");
     const leg = marked >= 0 ? marked : route.findIndex((w) => w.status === "PENDING");
     const next = route[leg];
-    const progress = routeProgress(route, leg < 0 ? route.length : leg, scout);
+    const progress = routeProgress(route, leg < 0 ? route.length : leg, search?.resumeAt ?? scout);
     const eta = (meters: number) =>
       scout.speed > 0.5 ? formatEta(Math.round(meters / scout.speed)) : "—";
-    const toNext = next ? distanceMeters(scout, next) : 0;
+    const labels = search ? route.map((w) => w.name) : waypointLabels(route);
+    const target = search?.detour?.to ?? next;
+    const toNext = target ? distanceMeters(scout, target) : 0;
     return {
       leg,
-      next,
-      labels: waypointLabels(route),
+      next: target,
+      nextLabel: search?.detour?.label ?? (next ? labels[leg]! : "—"),
+      landing: next?.kind === "RETURN",
+      labels,
       progress,
       toNext,
-      bearing: next ? bearingDegrees(scout, next) : 0,
-      etaNext: next ? eta(toNext) : "—",
+      bearing: target ? bearingDegrees(scout, target) : 0,
+      etaNext: target ? eta(toNext) : "—",
       etaReturn: next ? eta(progress.remainingM) : "—",
     };
-  }, [route, scout]);
+  }, [route, scout, search]);
 }
 
 /** Instruments and mission panels laid over the flight map. */
@@ -57,19 +71,21 @@ export function FlightHud({
   /** The planner covers the left side, so what would sit under it is left out. */
   planning: boolean;
 }) {
-  const figures = useFlightFigures(scout, route);
+  const figures = useFlightFigures(scout, route, state.search);
   const { next, labels, leg, progress } = figures;
-  const phase = state.returning
-    ? "Return to base"
-    : !next
-      ? "No route"
-      : next.kind === "RETURN"
-        ? scout.altitude < 15
-          ? "Landing"
-          : "Flying home"
-        : leg === 1 && scout.altitude < 60
-          ? "Climbing out"
-          : "Searching";
+  const phase = state.search
+    ? state.search.phase
+    : state.returning
+      ? "Return to base"
+      : !next
+        ? "No route"
+        : figures.landing
+          ? scout.altitude < 15
+            ? "Landing"
+            : "Flying home"
+          : leg === 1 && scout.altitude < 60
+            ? "Climbing out"
+            : "Searching";
 
   return (
     <div className="pointer-events-none flex flex-col gap-3 lg:absolute lg:inset-x-3 lg:bottom-3 lg:z-10">
@@ -77,7 +93,9 @@ export function FlightHud({
         <div className={cn("shrink-0", planning && "lg:invisible")}>
           <AttitudeIndicator roll={scout.roll ?? 0} pitch={scout.pitch ?? 0} />
         </div>
-        {route.length > 1 && !planning && <WaypointStepper route={route} labels={labels} />}
+        {route.length > 1 && !planning && !state.search && (
+          <WaypointStepper route={route} labels={labels} />
+        )}
         <CompassRose heading={scout.heading} />
       </div>
 
@@ -88,7 +106,7 @@ export function FlightHud({
             <dl className="grid min-w-0 flex-1 gap-1">
               <Figure label="State" value={state.label} />
               <Figure label="Phase" value={phase} />
-              <Figure label="Next waypoint" value={next ? labels[leg]! : "—"} />
+              <Figure label="Next waypoint" value={figures.nextLabel} />
               <Figure label="Home in" value={figures.etaReturn} />
               <Figure label="Home distance" value={formatDistance(scout.distanceHome * 1000)} />
             </dl>

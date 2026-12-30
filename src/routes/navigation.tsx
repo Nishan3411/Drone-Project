@@ -2,7 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { ClipboardList, X } from "lucide-react";
 import { FlightHud, type FlightState } from "@/components/aegis/flight-hud";
-import { MISSION_STATE_LABEL } from "@/components/aegis/drone-status";
+import { AreaSearchButton, AreaSearchPanel } from "@/components/aegis/area-search-panel";
+import { scoutStateLabel } from "@/components/aegis/drone-status";
 import { MissionMap, type MapInsets } from "@/components/aegis/mission-map";
 import {
   MissionPlanner,
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { distanceMeters } from "@/lib/geo";
 import type { Waypoint } from "@/lib/mission-types";
 import { useMission } from "@/lib/mission-store";
+import type { AreaSearch } from "@/providers/mock/area-search-flight";
 import { cn, humanize } from "@/lib/utils";
 
 export const Route = createFileRoute("/navigation")({
@@ -32,13 +34,34 @@ export const Route = createFileRoute("/navigation")({
 
 const FLIGHT_INSETS: MapInsets = { top: 3, right: 4, bottom: 13, left: 1 };
 const PLANNING_INSETS: MapInsets = { ...FLIGHT_INSETS, left: 24 };
+/** The search card stands on the left. */
+const SEARCH_INSETS: MapInsets = { ...FLIGHT_INSETS, left: 19 };
 /** Without a drone there are no panels along the bottom. */
 const NO_DRONE_INSETS: MapInsets = { top: 3, right: 4, bottom: 1, left: 24 };
 
 const NO_ROUTE: Waypoint[] = [];
 
+/** The search in the instruments' terms. */
+function searchFigures({ phase, resumeAt, path, flights }: AreaSearch): FlightState["search"] {
+  const label = {
+    SEARCHING: "Searching",
+    TO_BASE: "Flying home",
+    AT_BASE: "At base",
+    TO_AREA: "To the area",
+    DONE: "Complete",
+  }[phase];
+  const to = path.at(-1);
+  return {
+    phase: label,
+    resumeAt,
+    detour: to
+      ? { label: phase === "TO_BASE" ? "Base" : flights > 1 ? "Last position" : "First lane", to }
+      : null,
+  };
+}
+
 function FlightPage() {
-  const { demoMode, home, missionState, waypoints } = useMission();
+  const { demoMode, home, missionState, waypoints, areaSearch } = useMission();
   const wide = useWideScreen();
   const plans = useMissionPlans();
   const demoScout = useScoutPosition();
@@ -63,10 +86,11 @@ function FlightPage() {
   const route = showPlan ? planned! : flownRoute;
   const state: FlightState = demoMode
     ? {
-        label: MISSION_STATE_LABEL[missionState],
+        label: scoutStateLabel(missionState, areaSearch),
         auto: missionState === "ACTIVE" || missionState === "RTH",
         manual: missionState === "MANUAL",
         returning: missionState === "RTH",
+        search: areaSearch ? searchFigures(areaSearch) : undefined,
       }
     : {
         label: humanize(report?.flightState ?? "FLYING"),
@@ -84,18 +108,38 @@ function FlightPage() {
         route={route}
         flown={route === flownRoute}
         insets={
-          !wide ? undefined : !scout ? NO_DRONE_INSETS : planning ? PLANNING_INSETS : FLIGHT_INSETS
+          !wide
+            ? undefined
+            : !scout
+              ? NO_DRONE_INSETS
+              : planning
+                ? PLANNING_INSETS
+                : areaSearch
+                  ? SEARCH_INSETS
+                  : FLIGHT_INSETS
         }
         className="h-[60vh] min-h-[24rem] rounded-xl lg:absolute lg:inset-0 lg:h-auto lg:min-h-0 lg:rounded-none"
       />
       {!planning && (
-        <Button
-          variant="outline"
-          onClick={() => setPlanning(true)}
-          className="glass self-start hover:bg-card lg:absolute lg:left-40 lg:top-3 lg:z-10"
+        <div
+          className={cn(
+            "flex max-w-md flex-wrap gap-2 lg:absolute lg:top-3 lg:z-10",
+            // The scale bar stands left of the buttons, or right of the search card.
+            areaSearch ? "lg:left-3" : "lg:left-40",
+          )}
         >
-          <ClipboardList /> Plan a mission
-        </Button>
+          <Button
+            variant="outline"
+            onClick={() => setPlanning(true)}
+            className="glass hover:bg-card"
+          >
+            <ClipboardList /> Plan a mission
+          </Button>
+          {demoMode && !areaSearch && <AreaSearchButton />}
+        </div>
+      )}
+      {!planning && (
+        <AreaSearchPanel className="lg:absolute lg:left-3 lg:top-[5.5rem] lg:z-10 lg:w-72" />
       )}
       {planning && (
         <section

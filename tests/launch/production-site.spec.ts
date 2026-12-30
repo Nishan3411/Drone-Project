@@ -89,3 +89,19 @@ test("the guided demo completes a rescue without a single error", async ({ page 
   await expect(page.getByText(/delivered/i).first()).toBeVisible({ timeout: 20_000 });
   expect(problems).toEqual([]);
 });
+
+test("the scout searches the whole area and comes back on order", async ({ page }) => {
+  const problems = collectProblems(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, "commander@aegis.local");
+  await page.goto("/navigation");
+  await page.getByRole("button", { name: "Search whole area" }).click();
+  const search = page.getByRole("region", { name: "Whole-area search" });
+  await expect(search.getByRole("status")).toHaveText("Searching", { timeout: 40_000 });
+  await expect(search.getByText(/^[1-9]\d*%$/)).toBeVisible();
+  await search.getByRole("button", { name: "Return to base" }).click();
+  await expect(search.getByRole("status")).toHaveText("Waiting at base", { timeout: 40_000 });
+  await search.getByRole("button", { name: "Fly the usual route" }).click();
+  await expect(page.getByRole("button", { name: "Search whole area" })).toBeVisible();
+  expect(problems).toEqual([]);
+});

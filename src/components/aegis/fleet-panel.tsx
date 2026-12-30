@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Check, Package, ScanEye } from "lucide-react";
 import { useMission } from "@/lib/mission-store";
+import { AREA_SEARCH_TIME_SCALE } from "@/providers/mock/area-search-flight";
 import { openRescueTargets } from "@/domain/mission/rescue-workflow";
 import { COURIER_PHASE_LABEL } from "@/services/api/fleet-service";
 import { cn } from "@/lib/utils";
@@ -16,7 +17,7 @@ const DETAILS_LINK =
  * to its full view on the Drones page.
  */
 export function FleetPanel({ className }: { className?: string }) {
-  const { fleet, telemetry, verifiedRescueTargets, drone, missionState } = useMission();
+  const { fleet, telemetry, verifiedRescueTargets, drone, missionState, areaSearch } = useMission();
   const waiting = openRescueTargets(verifiedRescueTargets).length;
   const courier = fleet?.available ? fleet.courier : undefined;
   const busy = !!courier && courier.phase !== "AT_BASE";
@@ -44,7 +45,7 @@ export function FleetPanel({ className }: { className?: string }) {
             </Link>
           </div>
           <div className="text-sm font-semibold leading-snug">
-            {scoutHeadline(missionState, waiting)}
+            {scoutHeadline(missionState, waiting, areaSearch)}
           </div>
           <div className="num mt-1 text-xs text-muted-foreground">
             Battery {telemetry.battery.toFixed(0)}% · {telemetry.altitude.toFixed(0)} m up ·{" "}
@@ -126,6 +127,7 @@ export function FleetPanel({ className }: { className?: string }) {
         <p className="px-3 py-2 text-xs text-muted-foreground">
           Simulated drones. The courier flies at {fleet.courier.cruiseSpeedMps} m/s; flights play{" "}
           {fleet.timeScale}× faster.
+          {areaSearch && ` The scout's search plays ${AREA_SEARCH_TIME_SCALE}× faster.`}
         </p>
       )}
     </section>

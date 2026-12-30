@@ -17,6 +17,7 @@ import {
   MapCanvas,
   MapLine,
   MapMarker,
+  MapPatches,
   useMap,
   type Ground,
   type LatLng,
@@ -24,7 +25,9 @@ import {
 } from "./map/map-canvas";
 import { DroneMarker } from "./map/drone-marker";
 import { satelliteSource } from "./map/ground";
-import { MISSION_STATE_LABEL } from "./drone-status";
+import { searchedStrips } from "@/domain/telemetry/area-search";
+import type { AreaSearch } from "@/providers/mock/area-search-flight";
+import { scoutStateLabel } from "./drone-status";
 import { PersonAvatar } from "./person";
 import { TONE_VAR, needLabel, personStatus, personTone, useNow } from "./person-status";
 
@@ -72,16 +75,30 @@ export function MissionMap({
   flown?: boolean;
   insets?: MapInsets | undefined;
 }) {
-  const { verifiedRescueTargets, fleet, home, geofence, noFlyZone } = useMission();
+  const { verifiedRescueTargets, fleet, home, geofence, noFlyZone, areaSearch } = useMission();
+  // A plan opened next to the flight is drawn instead of the search.
+  const search = flown ? areaSearch : null;
   const { presenting } = useViewSettings();
   const flight = view === "flight";
   const [map, setMap] = useState<LibreMap | null>(null);
-  const [tilted, setTilted] = useState(flight);
-  const [framing, setFraming] = useState<Framing>(flight && scout ? "follow" : "all");
+  // Searched ground is easiest to read from straight above.
+  const [tilted, setTilted] = useState(flight && !areaSearch);
+  const [framing, setFraming] = useState<Framing>(
+    flight && scout && !areaSearch ? "follow" : "all",
+  );
   const [ground, setGround] = useState<Ground>(satelliteSource ? "satellite" : "street");
   const [satellite, setSatellite] = useState<SatelliteStatus>("off");
   const [showZones, setShowZones] = useState(!flight);
   const [showRoute, setShowRoute] = useState(true);
+
+  // The area's edge and the no-fly zone explain the shape of the search.
+  const searching = search !== null;
+  const wasSearching = useRef(searching);
+  useEffect(() => {
+    if (searching) setShowZones(true);
+    if (wasSearching.current !== searching && flight) setTilted(!searching);
+    wasSearching.current = searching;
+  }, [flight, searching]);
 
   const people = useMemo(() => orderRescueTargets(verifiedRescueTargets), [verifiedRescueTargets]);
 
@@ -222,9 +239,13 @@ export function MissionMap({
           flight ? { top: 56, bottom: "auto", left: Math.max(12, padding.left) } : undefined
         }
       >
-        {showZones && <Zones geofence={geofence} noFlyZone={noFlyZone} />}
-        {showRoute && <SearchRoute route={route} scout={flown ? scout : null} pills={flight} />}
-        <BaseMarker at={home} hidden={flight && showRoute && route.length > 0} />
+        {showZones && <Zones geofence={geofence} noFlyZone={noFlyZone} named={searching} />}
+        {search && scout ? (
+          <AreaSearchLayer search={search} scout={scout} showRoute={showRoute} />
+        ) : (
+          showRoute && <SearchRoute route={route} scout={flown ? scout : null} pills={flight} />
+        )}
+        <BaseMarker at={home} hidden={flight && showRoute && route.length > 0 && !search} />
         <People people={people} fleet={fleet} onZoom={() => setFraming("people")} />
         {scout && <Scout telemetry={scout} card={flight} />}
         <Courier />
@@ -431,9 +452,12 @@ function useCameraTick() {
 function Zones({
   geofence,
   noFlyZone,
+  named,
 }: {
   geofence: readonly [number, number][];
   noFlyZone: readonly [number, number][];
+  /** Write on the map what the no-fly zone is. */
+  named: boolean;
 }) {
   const { palette } = useMap();
   const fence = useMemo(() => geofence.map(toLatLng), [geofence]);
@@ -457,6 +481,14 @@ function Zones({
         dash={[1.5, 2]}
         fill={0.16}
       />
+      {named && (
+        <MapMarker
+          lat={noFly.reduce((sum, p) => sum + p.lat, 0) / noFly.length}
+          lng={noFly.reduce((sum, p) => sum + p.lng, 0) / noFly.length}
+        >
+          <MarkerLabel className="-top-2.5">No-fly zone</MarkerLabel>
+        </MapMarker>
+      )}
     </>
   );
 }
@@ -544,6 +576,59 @@ function SearchRoute({
   );
 }
 
+/** The ground the camera has seen, the lanes flown, and the way still to go. */
+function AreaSearchLayer({
+  search,
+  scout,
+  showRoute,
+}: {
+  search: AreaSearch;
+  scout: Telemetry;
+  showRoute: boolean;
+}) {
+  const { palette } = useMap();
+  const { plan, seen, leg, path, resumeAt, phase } = search;
+  const strips = useMemo(() => searchedStrips(plan, seen), [plan, seen]);
+  const flown = useMemo<LatLng[]>(
+    () => [...plan.route.slice(1, leg), ...(leg > 1 ? [resumeAt ?? scout] : [])],
+    [leg, plan, resumeAt, scout],
+  );
+  const lanesAhead = useMemo<LatLng[]>(
+    () => [resumeAt ?? scout, ...plan.route.slice(leg, -1)],
+    [leg, plan, resumeAt, scout],
+  );
+  const transit = useMemo<LatLng[]>(() => (path.length ? [scout, ...path] : []), [path, scout]);
+  const over = phase === "DONE" || leg >= plan.route.length - 1;
+  return (
+    <>
+      <MapPatches id="searched" rings={strips} color={palette.primary} opacity={0.34} />
+      {showRoute && flown.length > 1 && !over && (
+        <MapLine id="lanes-flown" points={flown} color={palette.primary} width={2} opacity={0.9} />
+      )}
+      {showRoute && lanesAhead.length > 1 && !over && (
+        <MapLine
+          id="lanes-ahead"
+          points={lanesAhead}
+          color={palette.primary}
+          width={1.5}
+          opacity={0.75}
+          dash={[3, 3]}
+        />
+      )}
+      {showRoute && transit.length > 1 && (
+        <MapLine
+          id="search-transit"
+          points={transit}
+          color={palette.primary}
+          width={2.5}
+          dash={[2.5, 2]}
+          casing
+        />
+      )}
+    </>
+  );
+}
+
 function BaseMarker({ at, hidden }: { at: LatLng; hidden: boolean }) {
   if (hidden) return null;
   return (
@@ -621,7 +706,7 @@ export function signalLabel(signal: number) {
 }
 
 function Scout({ telemetry, card }: { telemetry: Telemetry; card: boolean }) {
-  const { drone, missionState, demoMode } = useMission();
+  const { drone, missionState, demoMode, areaSearch } = useMission();
   const { palette } = useMap();
   // Each report is a new telemetry object, so this is when the drone was last heard from.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -641,7 +726,9 @@ function Scout({ telemetry, card }: { telemetry: Telemetry; card: boolean }) {
           <div className="font-semibold text-foreground">
             <span className="num">{id}</span> ·{" "}
             <span className="text-primary">
-              {demoMode ? MISSION_STATE_LABEL[missionState] : (telemetry.flightState ?? "Flying")}
+              {demoMode
+                ? scoutStateLabel(missionState, areaSearch)
+                : (telemetry.flightState ?? "Flying")}
             </span>
           </div>
           <div className="text-muted-foreground">
